@@ -25,6 +25,7 @@ exclude_lines = ["pragma: no cover", "if __name__ == .__main__.", "if TYPE_CHECK
 source_paths = ["airprint/", "tools/", "airprint_bridge.py"]
 also_copy = ["conftest.py", "tests/", "scripts/"]
 pytest_add_cli_args_test_selection = ["tests/"]
+timeout_constant = 5.0
 
 [tool.quality-gates]
 max-crap = 5.0

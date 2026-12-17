@@ -236,6 +236,8 @@ order. GitHub Actions runs the same checks, with CRAP on Windows and Linux and
 mutation testing on Linux after CRAP passes.
 Mutation subprocesses inherit an address-space ceiling of at most 1 GiB to
 contain runaway image-allocation mutants; the parent process is unchanged.
+Mutmut's scaled timeout allowance includes a five-second base to accommodate
+slower CI runners; any mutation that still times out fails the gate.
 
 Automated tests live in `tests`, including the full-size A4 and 600-DPI URF
 regressions consolidated into `test_raster_behavior.py`. The
