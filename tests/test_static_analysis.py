@@ -52,15 +52,17 @@ def test_discovery_includes_untracked_sources_but_not_ignored_or_skill_sources(t
     assert owned_python_files(tmp_path) == ["source with spaces.py"]
 
 
-def test_audit_rejects_stale_runtime_requirements(tmp_path):
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_text("Pillow>=10\n")
+@pytest.mark.parametrize("changed", ["pyproject.toml", "uv.lock"])
+def test_audit_rejects_stale_project_or_lock(tmp_path, changed):
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["Pillow>=10"]\n')
+    (tmp_path / "uv.lock").write_text("version = 1\n")
     lock = tmp_path / "scripts" / "analysis-locks" / "windows"
     lock.mkdir(parents=True)
     (lock / "requirements.txt").write_text("pillow==13.0.0\n")
     (lock / "inputs.json").write_text(json.dumps(audit_metadata(tmp_path)))
     verify_audit_lock(tmp_path)
-    requirements.write_text("Pillow>=11\n")
+    path = tmp_path / changed
+    path.write_text(path.read_text() + "# changed\n")
     with pytest.raises(RuntimeError, match="Stale"):
         verify_audit_lock(tmp_path)
 
@@ -70,13 +72,14 @@ def test_audit_rejects_stale_runtime_requirements(tmp_path):
     [(b"Pillow>=10\n", b"Pillow>=10\r\n"), (b"Pillow>=10\r\n", b"Pillow>=10\n")],
 )
 def test_audit_lock_survives_windows_and_linux_checkout_line_endings(tmp_path, original, checked_out):
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_bytes(original)
+    for name in ("pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_bytes(original)
     lock = tmp_path / "scripts" / "analysis-locks" / "windows"
     lock.mkdir(parents=True)
     (lock / "requirements.txt").write_text("pillow==13.0.0\n")
     (lock / "inputs.json").write_text(json.dumps(audit_metadata(tmp_path)))
-    requirements.write_bytes(checked_out)
+    for name in ("pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_bytes(checked_out)
     assert verify_audit_lock(tmp_path) == lock
 
 

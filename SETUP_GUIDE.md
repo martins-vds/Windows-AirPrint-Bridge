@@ -4,7 +4,7 @@
 
 | Requirement | Notes |
 |---|---|
-| **Python 3.10+** | Ensure `python` and `pythonw.exe` are on `PATH` |
+| **uv 0.13.4 and Python 3.13** | uv creates the local `.venv`; no activation is required |
 | **Windows 10 / 11** | Required for `pywin32` and the print spooler |
 | **USB printer** | Must be set as the **default** Windows printer |
 | **Same Wi‑Fi / LAN** | Mobile devices and the PC must share a subnet |
@@ -14,22 +14,19 @@
 ## 1 — Install Dependencies
 
 ```powershell
-cd d:\Reports\Scripting\Antigravity\RemotePrintService
-pip install -r requirements.txt
+# From the repository directory:
+uv sync --locked --no-dev
 ```
 
-If `pywin32` post-install scripts haven't been run yet:
-
-```powershell
-python -m pywin32_postinstall -install
-```
+Dependencies are managed in `pyproject.toml` and the committed `uv.lock`.
+Do not run global pywin32 post-install scripts for this virtual environment.
 
 ---
 
 ## 2 — Verify the Default Printer
 
 ```powershell
-python -c "import win32print; print(win32print.GetDefaultPrinter())"
+uv run --locked --no-dev python -c "import win32print; print(win32print.GetDefaultPrinter())"
 ```
 
 Make sure this returns the printer you want mobile devices to use.
@@ -39,7 +36,7 @@ Make sure this returns the printer you want mobile devices to use.
 ## 3 — Quick Test (Foreground)
 
 ```powershell
-python airprint_bridge.py
+uv run --locked --no-dev python airprint_bridge.py
 ```
 
 - The script logs to `airprint_bridge.log` in the same directory.
@@ -82,7 +79,7 @@ New-NetFirewallRule `
 `pythonw.exe` runs the script without any console window:
 
 ```powershell
-pythonw.exe "d:\Reports\Scripting\Antigravity\RemotePrintService\airprint_bridge.py"
+.\.venv\Scripts\pythonw.exe ".\airprint_bridge.py"
 ```
 
 All output goes to `airprint_bridge.log` — no `print()` calls are used anywhere.
@@ -106,16 +103,16 @@ All output goes to `airprint_bridge.log` — no `print()` calls are used anywher
    - Action: **Start a program**
    - Program/script:
      ```
-     "C:\Users\Lenovo\AppData\Local\Programs\Python\Python312\pythonw.exe"
+     "C:\Repos\printer-driver\.venv\Scripts\pythonw.exe"
      ```
      *(adjust to your actual `pythonw.exe` path)*
    - Add arguments:
      ```
-     "d:\Reports\Scripting\Antigravity\RemotePrintService\airprint_bridge.py"
+     "C:\Repos\printer-driver\airprint_bridge.py"
      ```
    - Start in:
      ```
-     d:\Reports\Scripting\Antigravity\RemotePrintService
+     C:\Repos\printer-driver
      ```
 
 5. **Conditions** tab:

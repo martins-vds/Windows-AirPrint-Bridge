@@ -58,3 +58,35 @@ module = [
     "mutmut.*",
 ]
 ignore_missing_imports = true
+[project]
+name = "windows-airprint-bridge"
+version = "1.4.3"
+description = "Windows AirPrint and IPP bridge for local printers"
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "zeroconf>=0.131.0",
+    "pywin32>=306; sys_platform == 'win32'",
+    "Pillow>=10.0.0",
+    "PyMuPDF>=1.24.0,<2",
+]
+
+[dependency-groups]
+static = [
+    "ruff==0.17.6",
+    "mypy==2.4.0",
+    "pip-audit==2.10.1",
+    "uv==0.13.4",
+]
+dev = [
+    { include-group = "static" },
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-crap==0.3.0",
+    "mutmut==3.10.0; sys_platform != 'win32'",
+    "pre-commit==4.5.1",
+]
+build = ["pyinstaller==6.22.3; sys_platform == 'win32'"]
+
+[tool.uv]
+package = false
+required-version = "==0.13.4"

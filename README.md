@@ -1,7 +1,7 @@
 # Windows AirPrint Bridge
 
 [![Website](https://img.shields.io/badge/Website-salmanasmat.com-2563eb?style=flat)](https://www.salmanasmat.com/projects/windows-airprint-bridge/)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.13–3.14](https://img.shields.io/badge/python-3.13--3.14-blue.svg)](https://www.python.org/downloads/)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-lightgray.svg)](https://www.microsoft.com/windows)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![GitHub release](https://img.shields.io/github/v/release/salmanasmat/Windows-AirPrint-Bridge?color=brightgreen)](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases/latest)
@@ -113,7 +113,7 @@ To make your Windows printer discoverable on Android:
 
 The easiest way to install and run AirPrint Bridge on Windows is using the pre-compiled installer. **No Python installation or dependencies are required.** Everything is bundled into a self-contained background Windows Service that automatically starts when your PC boots.
 
-1. Download the latest `AirPrintBridge_Setup_v1.4.3.exe` from the [Releases page](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases/latest) (or use the [direct download link](https://www.salmanasmat.com/airprint/download)).
+1. Download `AirPrintBridge_Setup_v<version>_arm64.exe` for Windows ARM64 or `AirPrintBridge_Setup_v<version>_amd64.exe` for Intel/AMD Windows from the [Releases page](https://github.com/martins-vds/Windows-AirPrint-Bridge/releases/latest).
 2. Run the installer as Administrator and follow the setup wizard.
 3. The AirPrint Bridge service will automatically start in the background.
 4. On your iOS or Android device (connected to the same Wi-Fi network), open a document or photo, tap **Print**, and select your Windows printer.
@@ -125,12 +125,13 @@ If you prefer to run from source code or contribute to development:
 ### Prerequisites
 
 - **Windows OS**
-- **Python 3.8+**
+- **[uv 0.13.4](https://docs.astral.sh/uv/getting-started/installation/)** on `PATH`
+- **Python 3.13** (default in `.python-version`; development also supports 3.14)
 
 Install required dependencies:
 
 ```powershell
-pip install zeroconf pymupdf pillow pywin32
+uv sync --locked --no-dev
 ```
 
 ### Running from Source
@@ -139,20 +140,25 @@ pip install zeroconf pymupdf pillow pywin32
 2. Run the bridge script:
 
 ```powershell
-python airprint_bridge.py
+uv run --locked --no-dev python airprint_bridge.py
 ```
 
 3. The server will detect your local IP address and default printer, bind to port `631` (the standard IPP port), and begin broadcasting on your local network.
 
 ### Python quality checks
 
-Development tooling requires Python 3.13+. Install it in a local environment:
+Dependencies are declared in `pyproject.toml` and pinned, with hashes for all
+supported platforms, in the committed `uv.lock`. The old root requirements
+files and shared tooling requirements have been replaced by project dependencies
+and `static`, `dev`, and `build` dependency groups. `dev` is installed by default;
+the Windows-only `pywin32` dependency is excluded on Linux.
+
+Install the development environment without activating it:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pre_commit install --install-hooks
-.\.venv\Scripts\python.exe -m scripts.run_quality_gates --tool crap
+uv sync --locked
+uv run --locked python -m pre_commit install --install-hooks
+uv run --locked python -m scripts.run_quality_gates --tool crap
 ```
 
 Install the official [CodeQL CLI bundle](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/set-up-codeql-cli)
@@ -161,10 +167,10 @@ Alternatively, extract the Windows bundle under the ignored `.tools` directory
 and select the executable explicitly:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_static_analysis.py --codeql .\.tools\codeql\codeql.exe
+uv run --locked python scripts\run_static_analysis.py --codeql .\.tools\codeql\codeql.exe
 ```
 
-With CodeQL on `PATH`, run `python scripts\run_static_analysis.py`.
+With CodeQL on `PATH`, run `uv run --locked python scripts\run_static_analysis.py`.
 `--codeql` or the `CODEQL` environment variable can select another installation.
 `--tool codeql` runs only CodeQL. The default static suite always includes it;
 a missing CLI, failed extraction/analysis, or invalid SARIF report fails the suite.
@@ -188,10 +194,13 @@ dependency snapshots fail the suite. Reports are saved under `.static-analysis`.
 Type checking targets Windows, including when the suite runs in Linux CI.
 The hash-pinned dependency snapshot covers the declared Windows ARM64/Python 3.13
 runtime requirements, not whatever happens to be installed in the developer's
-environment. Refresh it after editing `requirements.txt`:
+environment. It is generated from `uv.lock`, not resolved independently.
+After changing dependencies, run `uv lock` and refresh this audit-only export
+(the remaining `scripts/analysis-locks/windows/requirements.txt` is generated
+input for pip-audit, not an installation manifest):
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_static_analysis.py --tool refresh-locks
+uv run --locked python scripts\run_static_analysis.py --tool refresh-locks
 ```
 
 The quality gates are **CRAP <= 5 for every production function** and
@@ -210,9 +219,8 @@ Mutation testing uses the reference branch's `mutmut` workflow and needs POSIX
 fork support. Run it in WSL or Linux, in that environment's own virtualenv:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m scripts.run_quality_gates --tool mutation
+uv sync --locked
+uv run --locked python -m scripts.run_quality_gates --tool mutation
 ```
 
 Use a Linux-filesystem checkout in WSL for performance. Do not reuse the native
@@ -255,30 +263,69 @@ pinned source revision and hashes are in `.github/skills/SOURCES.json`.
 
 ### Building the Executable & Installer
 
-To build the standalone executable and setup wizard from source:
+Builds use the same lockfile, a separate `.venv-build-<architecture>` environment,
+and the checked-in PyInstaller spec. Console mode is retained for Windows service
+compatibility. Build with Python 3.13 matching the target architecture; PyInstaller
+does not cross-compile. The script checks the interpreter and executable's PE
+architecture and runs `--help` to verify bundled imports without installing or
+starting the service.
 
 ```powershell
-# 1. Build PyInstaller single-file console executable
+# Build the current machine's architecture
 .\build.ps1
 
-# 2. Compile Inno Setup installer wizard (requires Inno Setup 6)
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" .\installer.iss
+# Also compile the installer (Inno Setup 6.4+)
+.\build.ps1 -Architecture arm64 -Installer
+# On an AMD64 machine:
+.\build.ps1 -Architecture amd64 -Installer
+
+# Override interpreter/compiler locations if needed:
+.\build.ps1 -Architecture arm64 -Python C:\Python313-arm64\python.exe -Installer -Iscc C:\Tools\InnoSetup\ISCC.exe
 ```
+
+Outputs are `Release\AirPrintBridge_v<version>_<architecture>.exe` and
+`Release\AirPrintBridge_Setup_v<version>_<architecture>.exe`. Each installer
+accepts only its native OS architecture. Upgrades stop the existing service
+gracefully (up to 60 seconds), update registration, and preserve `config.json`
+and logs; uninstallation also preserves these user-created files. An active
+print operation is never force-killed. Registration/startup failures are reported.
+The installed printer still needs a driver supported by the host Windows
+architecture; bundling the bridge does not emulate printer drivers.
+
+### Manual GitHub release
+
+In **Actions → Windows release → Run workflow**, select the intended commit's
+branch. Leave **Publish a GitHub release** enabled to publish; disable it for
+build-only validation. The workflow builds on native `windows-11-arm` and
+`windows-2025` runners, smoke-tests each executable, and compiles both installers
+with checksum-verified Inno Setup 6.7.4. It publishes only after both builds
+succeed, including real installation/upgrade/uninstallation checks on the
+disposable runners. Those checks leave service startup and firewall tasks off,
+so no printer, listener, or LAN advertisement is needed. The release attaches
+the two standalone executables, two installers, and
+`SHA256SUMS.txt`.
+
+The tag is `v<project.version>` and points to the dispatched commit, not a moving
+branch. Before a new release, set the same new numeric `X.Y.Z` version in
+`pyproject.toml` and `airprint/settings.py`, update `uv.lock` and the audit export,
+and commit those changes. Existing tags/releases are not overwritten. Executables
+are unsigned; environments requiring trusted publisher signatures need a signed
+distribution.
 
 ## Diagnostics and Troubleshooting
 
 If your device cannot find the printer, you can run the included diagnostic script:
 
 ```powershell
-python -m tools.diagnose
+uv run --locked python -m tools.diagnose
 ```
 
 Other commands, run from the repository directory:
 
 ```powershell
-python -m tools.quick_check
-python -m tools.decode_ipp
-python -m tools.manual_print_pdf "C:\Documents\sample.pdf" "Canon"
+uv run --locked python -m tools.quick_check
+uv run --locked python -m tools.decode_ipp
+uv run --locked python -m tools.manual_print_pdf "C:\Documents\sample.pdf" "Canon"
 ```
 
 The last command submits a real print job. Imports and `--help` do not print.

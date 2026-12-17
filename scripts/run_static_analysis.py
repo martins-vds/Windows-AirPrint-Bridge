@@ -72,9 +72,9 @@ def run_check(name: str, command: list[str], root: Path, output: Path, *, json_f
 
 def audit_metadata(root: Path) -> dict[str, str]:
     return {
-        "requirements_sha256": hashlib.sha256(
-            (root / "requirements.txt").read_text(encoding="utf-8").encode("utf-8")
-        ).hexdigest(),
+        f"{name}_sha256": hashlib.sha256((root / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+        for name in ("pyproject.toml", "uv.lock")
+    } | {
         "python": "3.13",
         "platform": "aarch64-pc-windows-msvc",
     }
@@ -92,26 +92,47 @@ def verify_audit_lock(root: Path) -> Path:
 def refresh_locks(root: Path) -> None:
     directory = root / LOCK_DIRECTORY
     directory.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "uv",
-            "pip",
-            "compile",
-            "requirements.txt",
-            "--python-version",
-            "3.13",
-            "--python-platform",
-            "aarch64-pc-windows-msvc",
-            "--generate-hashes",
-            "--no-emit-find-links",
-            "--output-file",
-            str(LOCK_DIRECTORY / "requirements.txt"),
-        ],
-        cwd=root,
-        check=True,
-    )
+    with TemporaryDirectory(prefix="audit-export-") as temporary:
+        exported = Path(temporary) / "requirements.txt"
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "uv",
+                "export",
+                "--locked",
+                "--no-dev",
+                "--no-emit-project",
+                "--no-header",
+                "--no-annotate",
+                "--output-file",
+                str(exported),
+            ],
+            cwd=root,
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "uv",
+                "pip",
+                "compile",
+                str(exported),
+                "--python-version",
+                "3.13",
+                "--python-platform",
+                "aarch64-pc-windows-msvc",
+                "--no-deps",
+                "--generate-hashes",
+                "--no-header",
+                "--no-annotate",
+                "--output-file",
+                str(LOCK_DIRECTORY / "requirements.txt"),
+            ],
+            cwd=root,
+            check=True,
+        )
     (directory / "inputs.json").write_text(json.dumps(audit_metadata(root), indent=2) + "\n", encoding="utf-8")
 
 

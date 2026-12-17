@@ -1,5 +1,6 @@
 {
-  "requirements_sha256": "09e4527d4f8cbad2188b01b494f979e046ebd1bd196ca9bbbb62568383df838f",
+  "pyproject.toml_sha256": "744d38db7961a44756a382b01014828b30d406ec8652e372a18465ac246b741b",
+  "uv.lock_sha256": "674cc5542c61259ac76eb64bd8299ceceb97d3497478fb576283e5938d45e4af",
   "python": "3.13",
   "platform": "aarch64-pc-windows-msvc"
 }

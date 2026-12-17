@@ -9,5 +9,6 @@ paths-ignore:
   - .tools/**
   - .venv/**
   - .venv-wsl/**
+  - .venv-build-*/**
   - .static-analysis/**
   - mutants/**

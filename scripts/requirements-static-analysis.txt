@@ -1,5 +1,0 @@
-# Python checks shared with cobra-nest/security/evaluation-remediation.
-ruff==0.17.6
-mypy==2.4.0
-pip-audit==2.10.1
-uv==0.13.4
