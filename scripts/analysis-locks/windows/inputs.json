@@ -1,5 +1,5 @@
 {
-  "requirements_sha256": "5db5fae3204439715d47eff4b36888b031eea50fe2c06c570beb99d38b723011",
+  "requirements_sha256": "09e4527d4f8cbad2188b01b494f979e046ebd1bd196ca9bbbb62568383df838f",
   "python": "3.13",
   "platform": "aarch64-pc-windows-msvc"
 }

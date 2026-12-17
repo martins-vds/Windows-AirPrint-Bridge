@@ -44,6 +44,7 @@ jobs:
           name: python-static-analysis
           path: .static-analysis/
           if-no-files-found: error
+          include-hidden-files: true
 
   crap:
     strategy:
@@ -68,6 +69,7 @@ jobs:
           name: python-crap-${{ matrix.os }}
           path: .static-analysis/
           if-no-files-found: error
+          include-hidden-files: true
 
   mutation:
     needs: crap
@@ -92,3 +94,4 @@ jobs:
             .static-analysis/
             mutants/mutmut-cicd-stats.json
           if-no-files-found: error
+          include-hidden-files: true

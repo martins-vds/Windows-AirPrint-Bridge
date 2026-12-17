@@ -72,7 +72,9 @@ def run_check(name: str, command: list[str], root: Path, output: Path, *, json_f
 
 def audit_metadata(root: Path) -> dict[str, str]:
     return {
-        "requirements_sha256": hashlib.sha256((root / "requirements.txt").read_bytes()).hexdigest(),
+        "requirements_sha256": hashlib.sha256(
+            (root / "requirements.txt").read_text(encoding="utf-8").encode("utf-8")
+        ).hexdigest(),
         "python": "3.13",
         "platform": "aarch64-pc-windows-msvc",
     }

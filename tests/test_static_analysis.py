@@ -65,6 +65,21 @@ def test_audit_rejects_stale_runtime_requirements(tmp_path):
         verify_audit_lock(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "original,checked_out",
+    [(b"Pillow>=10\n", b"Pillow>=10\r\n"), (b"Pillow>=10\r\n", b"Pillow>=10\n")],
+)
+def test_audit_lock_survives_windows_and_linux_checkout_line_endings(tmp_path, original, checked_out):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_bytes(original)
+    lock = tmp_path / "scripts" / "analysis-locks" / "windows"
+    lock.mkdir(parents=True)
+    (lock / "requirements.txt").write_text("pillow==13.0.0\n")
+    (lock / "inputs.json").write_text(json.dumps(audit_metadata(tmp_path)))
+    requirements.write_bytes(checked_out)
+    assert verify_audit_lock(tmp_path) == lock
+
+
 def test_nonzero_text_findings_preserve_diagnostics(tmp_path):
     result = run_check(
         "mypy",
