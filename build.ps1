@@ -17,7 +17,7 @@ python -m PyInstaller --onefile `
     --hidden-import win32con `
     --hidden-import pythoncom `
     --hidden-import pywintypes `
-    --hidden-import fitz `
+    --hidden-import pymupdf `
     --hidden-import PIL `
     --hidden-import PIL.Image `
     --hidden-import PIL.ImageWin `

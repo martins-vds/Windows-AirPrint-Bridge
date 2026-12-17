@@ -48,7 +48,13 @@ AirPrint Bridge automatically detects your network interface, default physical p
     "printer_name": "",
     "max_render_dpi": 300,
     "reverse_page_order": false,
-    "auto_rotate_to_fit": false
+    "auto_rotate_to_fit": false,
+    "max_request_bytes": 67108864,
+    "max_request_workers": 4,
+    "max_raster_bytes": 134217728,
+    "socket_timeout_seconds": 30,
+    "log_max_bytes": 5242880,
+    "log_backup_count": 3
 }
 ```
 
@@ -58,9 +64,29 @@ AirPrint Bridge automatically detects your network interface, default physical p
 | `max_render_dpi` | `300` | Maximum rasterization DPI (clamped `72..1200`). Keeps GDI spool memory compact (~20 MB vs ~90 MB per page on 600 DPI inkjets) while preserving 1:1 physical scaling. |
 | `reverse_page_order` | `false` | When `true`, prints multi-page documents in reverse order (`N → 1`). Ideal for printers that output pages face-up so the resulting stack is ordered 1..N. |
 | `auto_rotate_to_fit` | `false` | When `true`, automatically rotates landscape PDF pages 90° clockwise to fit portrait paper (and vice-versa). Eliminates manual rotation on iOS which lacks an orientation dialog. |
+| `max_request_bytes` | `67108864` | Maximum HTTP upload or direct raster input size in bytes (64 MiB). |
+| `max_request_workers` | `4` | Maximum simultaneous HTTP connections, including idle keep-alive connections and printing workers. |
+| `max_raster_bytes` | `134217728` | Maximum aggregate decoded URF/PWG pixel bytes per job (128 MiB); also bounds each rendered PDF page, including RGB stride padding. PDF pages are released after drawing. |
+| `socket_timeout_seconds` | `30` | Positive, finite socket inactivity timeout in seconds; not an overall job deadline. |
+| `log_max_bytes` | `5242880` | Rotate the DEBUG log at approximately 5 MiB. A single record can exceed this size. |
+| `log_backup_count` | `3` | Maximum rotated backups, in addition to the active log. |
+
+Resource byte counts and worker/backup counts must be positive integers. Invalid
+resource policies fail startup explicitly. Uploads above their budget receive
+HTTP 413; connections above worker capacity receive HTTP 503; print jobs above
+their decoded-pixel budget receive IPP `client-error-request-entity-too-large`
+(`0x0408`). These are resource budgets, not a process-wide RSS ceiling: codecs,
+temporary copies, and native printer libraries also allocate memory.
+
+Shutdown closes idle and uploading connections promptly and waits for printing
+that has already started, including its response and temporary-file cleanup.
+An active native print operation is not forcibly interrupted. Raster-to-PDF
+conversion stages its output and replaces the destination only after success;
+partial files and native image buffers are reclaimed on both success and failure.
 
 > [!NOTE]
-> Changes to `config.json` take effect immediately on the next print job without requiring a service restart.
+> Print-layout settings and the PDF-page raster budget are read on the next print
+> job. Restart the service after changing HTTP, raster-input, or logging budgets.
 
 > [!IMPORTANT]
 > **Hardware Testing Disclaimer:** The features for **Reverse Page Order** (Issue #4) and **Auto-Rotate Landscape Pages** (Issue #5) were implemented in response to community requests. Because the maintainer does not possess every specific printer hardware setup (e.g., vintage face-up printers such as the Canon BJC-85), these options are provided as experimental features based on protocol and raster specifications. Community testing reports and feedback across different printer models are welcome!
@@ -118,6 +144,113 @@ python airprint_bridge.py
 
 3. The server will detect your local IP address and default printer, bind to port `631` (the standard IPP port), and begin broadcasting on your local network.
 
+### Python quality checks
+
+Development tooling requires Python 3.13+. Install it in a local environment:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pre_commit install --install-hooks
+.\.venv\Scripts\python.exe -m scripts.run_quality_gates --tool crap
+```
+
+Install the official [CodeQL CLI bundle](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/set-up-codeql-cli)
+(including its query packs) and add its `codeql` directory to `PATH`.
+Alternatively, extract the Windows bundle under the ignored `.tools` directory
+and select the executable explicitly:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_static_analysis.py --codeql .\.tools\codeql\codeql.exe
+```
+
+With CodeQL on `PATH`, run `python scripts\run_static_analysis.py`.
+`--codeql` or the `CODEQL` environment variable can select another installation.
+`--tool codeql` runs only CodeQL. The default static suite always includes it;
+a missing CLI, failed extraction/analysis, or invalid SARIF report fails the suite.
+CodeQL creates a fresh Python database, analyzes it with the
+**`security-and-quality` query suite**, and removes the database on success or
+failure. SARIF findings and command logs remain in `.static-analysis`.
+The shared configuration is `.github/codeql/codeql-config.yml`; it excludes
+vendored skills, local tooling/environments, generated reports and mutant copies,
+not application code or tests. Analysis uses at most two threads and a 2048 MB
+CodeQL memory budget.
+
+The CI static job installs CodeQL, runs this same runner/configuration, uploads
+SARIF to GitHub code scanning, and preserves reports as artifacts. The former
+standalone default-query CodeQL workflow is consolidated into this job, retaining
+its weekly schedule as well as push/pull-request checks.
+
+The static suite follows `cobra-nest`'s Python checks: Ruff lint and security
+rules, Ruff formatting, mypy, and dependency auditing, plus CodeQL. Existing lint/type/security
+findings are reported; syntax errors, missing tools, invalid reports, and stale
+dependency snapshots fail the suite. Reports are saved under `.static-analysis`.
+Type checking targets Windows, including when the suite runs in Linux CI.
+The hash-pinned dependency snapshot covers the declared Windows ARM64/Python 3.13
+runtime requirements, not whatever happens to be installed in the developer's
+environment. Refresh it after editing `requirements.txt`:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_static_analysis.py --tool refresh-locks
+```
+
+The quality gates are **CRAP <= 5 for every production function** and
+**mutation score >= 98%**. They cover the `airprint` package, application entry
+point, and every diagnostic command in `tools`, including unexecuted functions,
+methods, and nested functions.
+Tests and quality-tooling scripts are not production scope. Adding production
+files must remain in mutmut's expanded source inventory; the gate rejects a mismatch.
+The CRAP gate uses the standard formula with coverage.py's executed and missing
+executable statements within each function, including methods and nested
+functions. Non-executable signature continuations, comments, and blank lines do
+not lower coverage. This avoids Python-version-dependent physical-line counts
+in the optional `pytest-crap` display. Scores remain unrounded for comparisons.
+
+Mutation testing uses the reference branch's `mutmut` workflow and needs POSIX
+fork support. Run it in WSL or Linux, in that environment's own virtualenv:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m scripts.run_quality_gates --tool mutation
+```
+
+Use a Linux-filesystem checkout in WSL for performance. Do not reuse the native
+Windows `.venv`. The mutation gate runs the full configured production scope
+without mutant-name filters. It reports both killed / all mutants and the gated
+score, killed / (all mutants - individually reviewed harmless survivors).
+`mutation-reviews.json` records equivalent or presentation-only cases with a
+reason and SHA-256 of each exact mutant diff, anchored to the complete production
+source tree. A source change expires the manifest even when a mutant's immediate
+diff is unchanged, so valid-domain rationales must be reviewed again.
+Stale, changed, duplicate, or
+unresolved reviews fail rather than silently excluding new code. Review a diff
+with `mutmut show '<exact-mutant-name>'`, then record it with
+`python -m scripts.mutation_reviews --category equivalent --reason '<rationale>' '<exact-mutant-name>'`
+(use `presentation` only for incidental formatting that preserves diagnostic
+meaning and context). Genuine behavior changes are fixed or tested, not reviewed
+away. Untested,
+skipped, timed-out, suspicious, crashed, and incomplete runs fail rather than
+inflating the score. `python -m scripts.run_quality_gates` runs both gates in
+order. GitHub Actions runs the same checks, with CRAP on Windows and Linux and
+mutation testing on Linux after CRAP passes.
+Mutation subprocesses inherit an address-space ceiling of at most 1 GiB to
+contain runaway image-allocation mutants; the parent process is unchanged.
+
+Automated tests live in `tests`, including the full-size A4 and 600-DPI URF
+regressions consolidated into `test_raster_behavior.py`. The
+`tools.manual_print_pdf` command is an explicitly invoked hardware diagnostic,
+not an automatically collected test. It reuses the production printing and
+resource-management path instead of maintaining a second GDI implementation.
+Offline tests use real
+loopback HTTP and PDF/image rendering with stateful Windows and mDNS substitutes.
+They block external network traffic and never create printer queues, advertise
+on the LAN, or submit physical print jobs.
+
+The repository-local `python-crap` and `python-mutmut` skills were imported
+unchanged from `cobra-nest`'s `security/evaluation-remediation` branch; their
+pinned source revision and hashes are in `.github/skills/SOURCES.json`.
+
 ### Building the Executable & Installer
 
 To build the standalone executable and setup wizard from source:
@@ -135,8 +268,19 @@ To build the standalone executable and setup wizard from source:
 If your device cannot find the printer, you can run the included diagnostic script:
 
 ```powershell
-python diagnose.py
+python -m tools.diagnose
 ```
+
+Other commands, run from the repository directory:
+
+```powershell
+python -m tools.quick_check
+python -m tools.decode_ipp
+python -m tools.manual_print_pdf "C:\Documents\sample.pdf" "Canon"
+```
+
+The last command submits a real print job. Imports and `--help` do not print.
+The old root-level diagnostic wrappers have been removed.
 
 ### Common Issues
 
@@ -157,4 +301,9 @@ python diagnose.py
 
 1. **mDNS Registration:** Uses a dual-instance `zeroconf` approach to simultaneously register the primary IPP service and the Apple-specific `_universal` subtype pointing to the same instance name in the local domain.
 2. **IPP Binary Protocol:** The server implements a minimal IPP 1.1 / 2.0 binary protocol parser, handling `Print-Job`, `Validate-Job`, and `Get-Printer-Attributes` operations. It responds with mandatory and extended attributes required by modern iOS releases.
-3. **Print Spooling:** When a document is received, it is dumped to a temporary file. `win32ui` and `win32print` are used in combination with `fitz` (PyMuPDF) to draw the document natively into the printer's device context, bypassing the problematic shell-based PDF printing methods.
+3. **Print Spooling:** When a document is received, it is dumped to a temporary file. `win32ui` and `win32print` are used in combination with `pymupdf` to draw the document natively into the printer's device context, bypassing the problematic shell-based PDF printing methods.
+
+`airprint_bridge.py` remains the compatibility and service entry point. The
+`airprint` package separates protocol/job handling, raster/PDF rendering, and
+Windows/discovery lifetimes so changes can be tested without physical hardware.
+The three diagnostic scripts now run only when invoked, not when imported.

@@ -1,0 +1,13 @@
+name: Python security and quality
+
+queries:
+  - uses: security-and-quality
+
+paths-ignore:
+  - .agents/**
+  - .github/skills/**
+  - .tools/**
+  - .venv/**
+  - .venv-wsl/**
+  - .static-analysis/**
+  - mutants/**

@@ -1,0 +1,54 @@
+"""Isolated Windows printer state; no host print queues are modified."""
+
+import socket
+import winreg
+
+import pytest
+import pywintypes
+import win32con
+import win32print
+import zeroconf
+
+from airprint import settings
+from tests.discovery_fakes import Discovery
+from tests.network_fakes import OfflineSocket
+from tests.windows_fakes import CONSTANTS, DevMode, Registry, Spooler
+
+
+@pytest.fixture(autouse=True)
+def offline_network(monkeypatch):
+    discovery = Discovery()
+    monkeypatch.setattr(socket, "socket", OfflineSocket)
+    monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
+    yield
+    assert not discovery.services
+
+
+@pytest.fixture
+def printer_system(monkeypatch, tmp_path):
+    spooler = Spooler()
+    registry = Registry()
+    for name in (
+        "PRINTER_ENUM_LOCAL",
+        "PRINTER_ENUM_CONNECTIONS",
+        "EnumPrinters",
+        "GetDefaultPrinterW",
+        "GetDefaultPrinter",
+        "OpenPrinter",
+        "ClosePrinter",
+        "DocumentProperties",
+        "GetPrinter",
+        "DeviceCapabilities",
+    ):
+        monkeypatch.setattr(win32print, name, getattr(spooler, name), raising=False)
+    for name, value in vars(CONSTANTS).items():
+        monkeypatch.setattr(win32con, name, value, raising=False)
+    monkeypatch.setattr(pywintypes, "DEVMODEType", DevMode, raising=False)
+    for name in ("HKEY_USERS", "KEY_READ", "EnumKey", "OpenKey", "QueryValueEx"):
+        monkeypatch.setattr(winreg, name, getattr(registry, name), raising=False)
+    config = tmp_path / "config.json"
+    config.write_text("{}")
+    monkeypatch.setattr(settings, "CONFIG_FILE", config)
+    yield spooler, registry, config
+    assert spooler.handles == {}
+    assert registry.open_keys == set()

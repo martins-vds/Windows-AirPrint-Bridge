@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/martins-vds/cobra-nest",
+  "ref": "security/evaluation-remediation",
+  "commit": "7cde37a08f9504ec50d84d137318bd8eea9fe041",
+  "skills": {
+    "python-crap": {
+      "sourcePath": ".agents/skills/python-crap/SKILL.md",
+      "sha256": "9ec5513529b15df02e85d7458033146a433bece90f6666753ccc09739404efdd"
+    },
+    "python-mutmut": {
+      "sourcePath": ".agents/skills/python-mutmut/SKILL.md",
+      "sha256": "ca73fceefdea370cabbeacf5bfcbc05cecda6d2c0a391e85039ee3a5cae2f5e1"
+    }
+  }
+}

@@ -1,0 +1,268 @@
+"""Windows GDI printing with explicit printer, document, DC, and COM lifetimes."""
+
+from __future__ import annotations
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+import pymupdf
+import win32con
+import win32gui
+import win32print
+
+from .ipp import IPP_MEDIA_SIZES
+from .jobs import JobOptions
+from .printers import (
+    _STANDARD_FORM_NAMES,
+    _get_printer_devmode,
+    _paper_sizes_match,
+    is_color_printer,
+    printer_handle,
+)
+from .rendering import MONOCHROME_MODES as _MONOCHROME_MODES
+from .rendering import (
+    RenderSettings,
+    document_geometry,
+    page_bands,
+    prepare_pages,
+    render_page,
+    want_landscape,
+)
+from .settings import load_config, logger
+
+
+@contextmanager
+def _com_apartment():
+    import pythoncom
+
+    pythoncom.CoInitialize()
+    try:
+        yield
+    finally:
+        pythoncom.CoUninitialize()
+
+
+def _supported_form(printer: str, media: tuple[float, float]) -> int | None:
+    try:
+        identifiers = win32print.DeviceCapabilities(printer, "", win32con.DC_PAPERS)
+        sizes = win32print.DeviceCapabilities(printer, "", win32con.DC_PAPERSIZE)
+        for identifier, size in zip(identifiers, sizes):
+            if _paper_sizes_match(media, (size["x"] / 10.0, size["y"] / 10.0)):
+                logger.info("Using printer form %d", identifier)
+                return identifier
+    except Exception:
+        logger.debug("Driver form lookup failed; trying standard forms", exc_info=True)
+    return None
+
+
+def _standard_form(media: tuple[float, float]) -> int | None:
+    forms = [(IPP_MEDIA_SIZES[name], getattr(win32con, constant)) for name, constant in _STANDARD_FORM_NAMES]
+    forms.append(((105.0, 148.5), win32con.DMPAPER_A6))
+    return next((identifier for size, identifier in forms if _paper_sizes_match(media, size)), None)
+
+
+def _set_paper(devmode, printer: str, media: tuple[float, float]) -> None:
+    identifier = _supported_form(printer, media)
+    if identifier is None:
+        identifier = _standard_form(media)
+    devmode.Fields |= win32con.DM_PAPERSIZE
+    if identifier is not None:
+        devmode.PaperSize = identifier
+        return
+    devmode.PaperSize = win32con.DMPAPER_USER
+    devmode.PaperWidth = int(round(min(media) * 10))
+    devmode.PaperLength = int(round(max(media) * 10))
+    devmode.Fields |= win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH
+
+
+def _desired_color(printer: str, color_mode: str | None) -> int | None:
+    if color_mode is None:
+        return win32con.DMCOLOR_COLOR if is_color_printer(printer) else None
+    modes = {
+        **dict.fromkeys(_MONOCHROME_MODES, win32con.DMCOLOR_MONOCHROME),
+        "color": win32con.DMCOLOR_COLOR,
+        "auto": win32con.DMCOLOR_COLOR,
+    }
+    return modes.get(color_mode)
+
+
+def _apply_devmode(
+    devmode, printer: str, media: tuple[float, float] | None, options: JobOptions, landscape: bool
+) -> None:
+    devmode.Copies = 1
+    devmode.Fields |= win32con.DM_COPIES
+    color = _desired_color(printer, options.color_mode)
+    if color is not None:
+        devmode.Color = color
+        devmode.Fields |= win32con.DM_COLOR
+    devmode.Orientation = win32con.DMORIENT_LANDSCAPE if landscape else win32con.DMORIENT_PORTRAIT
+    devmode.Fields |= win32con.DM_ORIENTATION
+    if media is not None:
+        _set_paper(devmode, printer, media)
+
+
+def _merge_devmode(handle: int, printer: str, devmode) -> None:
+    try:
+        result = win32print.DocumentProperties(
+            0, handle, printer, devmode, devmode, win32con.DM_IN_BUFFER | win32con.DM_OUT_BUFFER
+        )
+        if result < 0:
+            logger.warning("Driver rejected DEVMODE merge; using direct settings")
+    except Exception:
+        logger.warning("DEVMODE merge failed; using direct settings", exc_info=True)
+
+
+def _configure_devmode(
+    handle: int, printer: str, media: tuple[float, float] | None, options: JobOptions, landscape: bool
+):
+    devmode = _get_printer_devmode(handle, printer)
+    if devmode is None:
+        return None
+    try:
+        _apply_devmode(devmode, printer, media, options, landscape)
+    except Exception:
+        logger.exception("Could not configure DEVMODE; using driver defaults")
+        return None
+    _merge_devmode(handle, printer, devmode)
+    return devmode
+
+
+def _configured_dc(printer: str, devmode):
+    import win32ui
+
+    handle = 0
+    try:
+        handle = win32gui.CreateDC("WINSPOOL", printer, devmode)
+        if not handle:
+            return None
+        return win32ui.CreateDCFromHandle(handle)
+    except Exception:
+        if handle:
+            win32gui.DeleteDC(handle)
+        logger.exception("Custom printer DC failed; trying driver defaults")
+        return None
+
+
+def _default_dc(printer: str):
+    import win32ui
+
+    device = win32ui.CreateDC()
+    try:
+        device.CreatePrinterDC(printer)
+    except Exception:
+        device.DeleteDC()
+        raise
+    return device
+
+
+@contextmanager
+def _printer_dc(printer: str, devmode):
+    device = _configured_dc(printer, devmode) if devmode is not None else None
+    if device is None:
+        device = _default_dc(printer)
+    try:
+        yield device
+    finally:
+        device.DeleteDC()
+
+
+def _abort_document(device) -> None:
+    try:
+        device.AbortDoc()
+    except Exception:
+        logger.exception("Could not abort the failed print job")
+
+
+@contextmanager
+def _document_job(device, title: str):
+    device.StartDoc(title)
+    try:
+        yield
+        device.EndDoc()
+    except Exception:
+        _abort_document(device)
+        raise
+
+
+def _printer_geometry(device) -> tuple[tuple[int, int], tuple[int, int]]:
+    dpi = device.GetDeviceCaps(win32con.LOGPIXELSX), device.GetDeviceCaps(win32con.LOGPIXELSY)
+    area = device.GetDeviceCaps(win32con.HORZRES), device.GetDeviceCaps(win32con.VERTRES)
+    if min(*dpi, *area) <= 0:
+        raise ValueError(f"Invalid printer geometry: dpi={dpi}, area={area}")
+    return dpi, area
+
+
+def _print_page(
+    page: pymupdf.Page, device, dpi: tuple[int, int], area: tuple[int, int], settings: RenderSettings, monochrome: bool
+) -> None:
+    from PIL import ImageWin
+
+    device.StartPage()
+    image, rectangle = render_page(page, dpi, area, settings.max_dpi, monochrome, max_bytes=settings.max_raster_bytes)
+    with closing(image):
+        for band, destination in page_bands(image, rectangle):
+            with closing(band):
+                ImageWin.Dib(band).draw(device.GetHandleOutput(), destination)
+    device.EndPage()
+
+
+def _page_order(count: int, reverse: bool) -> range:
+    return range(count - 1, -1, -1) if reverse else range(count)
+
+
+def _print_copies(
+    document: pymupdf.Document,
+    device,
+    dpi: tuple[int, int],
+    area: tuple[int, int],
+    settings: RenderSettings,
+    options: JobOptions,
+) -> None:
+    monochrome = options.color_mode in _MONOCHROME_MODES
+    for _ in range(options.copies):
+        for index in _page_order(len(document), settings.reverse_page_order):
+            _print_page(document[index], device, dpi, area, settings, monochrome)
+
+
+def _document_title(path: str, job_name: str | None) -> str:
+    return (job_name or "").strip() or Path(path).name
+
+
+def _queue_document(
+    document: pymupdf.Document, device, settings: RenderSettings, options: JobOptions, landscape: bool, path: str
+) -> None:
+    dpi, area = _printer_geometry(device)
+    prepare_pages(document, area, options.orientation_requested, settings.auto_rotate_to_fit, landscape)
+    with _document_job(device, _document_title(path, options.job_name)):
+        _print_copies(document, device, dpi, area, settings, options)
+
+
+def spool_to_printer(
+    file_path: str,
+    printer_name: str,
+    media_size_mm: tuple[float, float] | None = None,
+    copies: int = 1,
+    color_mode: str | None = None,
+    orientation_requested: int | None = None,
+    job_name: str | None = None,
+) -> None:
+    """Rasterize and queue a collated document, releasing all acquired Windows resources."""
+    normalized_color = color_mode.strip().lower() if color_mode else None
+    options = JobOptions(media_size_mm, max(1, min(99, int(copies))), normalized_color, orientation_requested, job_name)
+    try:
+        settings = RenderSettings.from_config(load_config())
+        with _com_apartment(), pymupdf.open(file_path) as document:
+            detected_media, document_landscape = document_geometry(document)
+            if media_size_mm is None:
+                media_size_mm = detected_media
+            landscape = want_landscape(
+                orientation_requested, media_size_mm, document_landscape, settings.auto_rotate_to_fit
+            )
+            with printer_handle(printer_name) as handle:
+                devmode = _configure_devmode(handle, printer_name, media_size_mm, options, landscape)
+                with _printer_dc(printer_name, devmode) as device:
+                    _queue_document(document, device, settings, options, landscape, file_path)
+        logger.info("Document successfully spooled to %s", printer_name)
+    except Exception:
+        logger.exception("Printing failed for %s", file_path)
+        raise

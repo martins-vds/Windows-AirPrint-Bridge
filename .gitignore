@@ -14,3 +14,18 @@ __pycache__/
 .env
 
 SOCIAL_MEDIA.md
+
+# Local quality tooling and reports
+.venv/
+.venv-wsl/
+.tools/
+.static-analysis/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.json
+coverage.xml
+htmlcov/
+mutants/

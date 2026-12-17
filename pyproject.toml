@@ -1,0 +1,59 @@
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+extend-exclude = [".agents", ".github/skills", ".venv", ".static-analysis"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501", "E701"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["airprint", "tools", "airprint_bridge"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.", "if TYPE_CHECKING:"]
+
+[tool.mutmut]
+source_paths = ["airprint/", "tools/", "airprint_bridge.py"]
+also_copy = ["conftest.py", "tests/", "scripts/"]
+pytest_add_cli_args_test_selection = ["tests/"]
+
+[tool.quality-gates]
+max-crap = 5.0
+min-mutation-score = 98.0
+
+[tool.mypy]
+python_version = "3.13"
+platform = "win32"
+check_untyped_defs = true
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = [
+    "winreg",
+    "pywintypes",
+    "pythoncom",
+    "win32api",
+    "win32con",
+    "win32gui",
+    "win32print",
+    "win32serviceutil",
+    "win32service",
+    "win32event",
+    "win32ui",
+    "servicemanager",
+    "fitz",
+    "PIL.*",
+    "zeroconf",
+    "radon.*",
+    "mutmut.*",
+]
+ignore_missing_imports = true

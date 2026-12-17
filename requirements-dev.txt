@@ -1,0 +1,9 @@
+-r scripts/requirements-static-analysis.txt
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-crap==0.3.0
+mutmut==3.10.0; sys_platform != "win32"
+pre-commit==4.5.1
+Pillow>=10.0.0
+PyMuPDF>=1.24.0,<2
+zeroconf>=0.131.0
