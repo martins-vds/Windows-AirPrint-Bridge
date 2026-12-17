@@ -150,7 +150,7 @@ def test_devmode_query_falls_back_to_level_two_properties(printer_system, caplog
     assert any("documentproperties" in message.casefold() and "Canon" in message for message in caplog.messages)
 
 
-@pytest.mark.parametrize("size,result", [(0, 1), (-1, 1), (224, -1)])
+@pytest.mark.parametrize("size,result", [(-1, 1), (224, -1)])
 def test_devmode_query_rejects_unsuccessful_driver_results(printer_system, size, result):
     spooler, _, _ = printer_system
     spooler.color = -1

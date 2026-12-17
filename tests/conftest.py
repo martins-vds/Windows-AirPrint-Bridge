@@ -12,7 +12,7 @@ import zeroconf
 from airprint import settings
 from tests.discovery_fakes import Discovery
 from tests.network_fakes import OfflineSocket
-from tests.windows_fakes import CONSTANTS, DevMode, Registry, Spooler
+from tests.windows_fakes import CONSTANTS, DevMode, Registry, Spooler, WindowsError
 
 
 @pytest.fixture(autouse=True)
@@ -39,11 +39,14 @@ def printer_system(monkeypatch, tmp_path):
         "DocumentProperties",
         "GetPrinter",
         "DeviceCapabilities",
+        "GetJob",
+        "SetJob",
     ):
         monkeypatch.setattr(win32print, name, getattr(spooler, name), raising=False)
     for name, value in vars(CONSTANTS).items():
         monkeypatch.setattr(win32con, name, value, raising=False)
     monkeypatch.setattr(pywintypes, "DEVMODEType", DevMode, raising=False)
+    monkeypatch.setattr(pywintypes, "error", WindowsError, raising=False)
     for name in ("HKEY_USERS", "KEY_READ", "EnumKey", "OpenKey", "QueryValueEx"):
         monkeypatch.setattr(winreg, name, getattr(registry, name), raising=False)
     config = tmp_path / "config.json"

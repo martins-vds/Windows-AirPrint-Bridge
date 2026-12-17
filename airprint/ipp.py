@@ -217,22 +217,26 @@ class IPPAttribute:
     tag: int
     name: str
     value: bytes
+    group: int = 0
 
 
 class AttributeReader(Iterator[IPPAttribute]):
     """Walk length-prefixed attributes, never mistaking a value byte for a delimiter."""
 
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, *, strict: bool = False):
         self.data = data
         self.offset = 8
         self.limit = len(data)
         self.document_offset: int | None = None
         self.group = 0
+        self.strict = strict
 
     def _take(self, size: int) -> bytes:
         end = self.offset + size
         if end > self.limit:
             self.limit = self.offset
+            if self.strict:
+                raise ValueError("Truncated IPP attribute")
             raise StopIteration
         value = self.data[self.offset : end]
         self.offset = end
@@ -250,7 +254,8 @@ class AttributeReader(Iterator[IPPAttribute]):
                 self.limit = self.offset
                 break
             if tag > 0x0F:
-                return IPPAttribute(tag, self._value().decode("ascii", errors="replace"), self._value())
+                name = self._value().decode("ascii", errors="strict" if self.strict else "replace")
+                return IPPAttribute(tag, name, self._value(), self.group)
             self.group = tag
         raise StopIteration
 

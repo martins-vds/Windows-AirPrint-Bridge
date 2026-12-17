@@ -6,6 +6,7 @@ import sys
 import pymupdf
 import pytest
 import win32gui
+import win32print
 from PIL import Image, ImageWin
 
 import airprint_bridge as bridge
@@ -23,6 +24,7 @@ def print_device(printer_system, monkeypatch):
     monkeypatch.setitem(sys.modules, "win32ui", backend.ui)
     for name, method in vars(backend.gui).items():
         monkeypatch.setattr(win32gui, name, method, raising=False)
+    monkeypatch.setattr(win32print, "StartDoc", backend.StartDoc, raising=False)
     monkeypatch.setattr(ImageWin, "Dib", backend.dib)
     yield spooler, backend, com, config
     assert com.references == 0
@@ -535,7 +537,9 @@ def test_printing_on_larger_media_does_not_enlarge_a_small_document(print_device
     path = make_pdf(tmp_path / "larger-paper.pdf")
     bridge.spool_to_printer(path, "Canon", media_size_mm=(210, 297))
     image = device.jobs[0].last_page
-    left, top, right, bottom = ImageChops.difference(image, Image.new("RGB", image.size, "white")).getbbox()
+    bounds = ImageChops.difference(image, Image.new("RGB", image.size, "white")).getbbox()
+    assert bounds is not None
+    left, top, right, bottom = bounds
     assert (right - left, bottom - top) == (144, 216)
     assert abs((left + right) / 2 - image.width / 2) <= 0.5
     assert abs((top + bottom) / 2 - image.height / 2) <= 0.5

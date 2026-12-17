@@ -3,6 +3,7 @@
 import copy
 import ctypes
 import operator
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 CONSTANTS = SimpleNamespace(
@@ -14,6 +15,8 @@ CONSTANTS = SimpleNamespace(
     DM_PAPERWIDTH=8,
     DM_COPIES=0x100,
     DM_COLOR=0x800,
+    DM_DUPLEX=0x1000,
+    DMDUP_SIMPLEX=1,
     DMCOLOR_MONOCHROME=1,
     DMCOLOR_COLOR=2,
     DMORIENT_PORTRAIT=1,
@@ -38,7 +41,9 @@ CONSTANTS = SimpleNamespace(
 
 class DevMode:
     _integer_fields = {
-        **dict.fromkeys(("Color", "Orientation", "Copies", "PaperSize", "PaperWidth", "PaperLength"), ctypes.c_int16),
+        **dict.fromkeys(
+            ("Color", "Orientation", "Copies", "PaperSize", "PaperWidth", "PaperLength", "Duplex"), ctypes.c_int16
+        ),
         "Fields": ctypes.c_uint32,
     }
 
@@ -59,6 +64,7 @@ class DevMode:
         self.PaperSize = 0
         self.PaperWidth = 0
         self.PaperLength = 0
+        self.Duplex = 1
 
 
 def driver_mode():
@@ -71,6 +77,14 @@ def driver_mode():
     mode.PaperWidth = 2100
     mode.PaperLength = 2970
     return mode
+
+
+class WindowsError(Exception):
+    def __init__(self, winerror, funcname, strerror):
+        super().__init__(winerror, funcname, strerror)
+        self.winerror = winerror
+        self.funcname = funcname
+        self.strerror = strerror
 
 
 class Spooler:
@@ -92,6 +106,10 @@ class Spooler:
         self.adjusted_paper = None
         self.merged = []
         self.forms = [(9, {"x": 2100, "y": 2970}, "A4")]
+        self.jobs = {}
+        self.next_job = 201
+        self.status = 0
+        self.delayed_delete = False
 
     def _fail(self, operation):
         if operation in self.failures:
@@ -150,6 +168,7 @@ class Spooler:
             "PaperWidth": 8,
             "Copies": 0x100,
             "Color": 0x800,
+            "Duplex": 0x1000,
         }.items():
             if not output.Fields & flag:
                 setattr(output, field, getattr(self.printers[name], field))
@@ -161,16 +180,54 @@ class Spooler:
     def GetPrinter(self, handle, level):
         self._fail("GetPrinter")
         assert level == 2
-        return {"pDevMode": copy.deepcopy(self.printers[self.handles[handle]])}
+        name = self.handles[handle]
+        return {
+            "pDevMode": copy.deepcopy(self.printers[name]),
+            "Status": self.status,
+            "cJobs": sum(job["pPrinterName"] == name for job in self.jobs.values()),
+        }
+
+    def queue_job(self, printer, title):
+        assert printer in self.printers
+        identifier = self.next_job
+        self.next_job += 1
+        self.jobs[identifier] = {
+            "JobId": identifier,
+            "pPrinterName": printer,
+            "pDocument": title,
+            "pUserName": "Windows service account",
+            "Status": 8,  # JOB_STATUS_SPOOLING
+            "Submitted": datetime.now(timezone.utc),
+        }
+        return identifier
+
+    def GetJob(self, handle, identifier, level):
+        self._fail("GetJob")
+        assert level == 2
+        job = self.jobs.get(identifier)
+        if job is None or job["pPrinterName"] != self.handles[handle]:
+            raise WindowsError(87, "GetJob", "The parameter is incorrect")
+        return copy.deepcopy(job)
+
+    def SetJob(self, handle, identifier, level, info, command):
+        self._fail("SetJob")
+        assert level == 0 and info is None and command == 5
+        self.GetJob(handle, identifier, 2)
+        if self.delayed_delete:
+            self.jobs[identifier]["Status"] = 4  # JOB_STATUS_DELETING
+        else:
+            del self.jobs[identifier]
 
     def DeviceCapabilities(self, name, port, capability):
         self._fail("DeviceCapabilities")
         assert name in self.printers and isinstance(port, str)
+        if capability == 32 and self.color < 0:
+            raise WindowsError(87, "DeviceCapabilities", "The driver did not provide color capabilities")
         return {
             32: self.color,
-            2: [paper for paper, _, _ in self.forms],
-            3: [size for _, size, _ in self.forms],
-            16: [name for _, _, name in self.forms],
+            2: tuple(paper for paper, _, _ in self.forms),
+            3: tuple(copy.deepcopy(size) for _, size, _ in self.forms),
+            16: tuple(name for _, _, name in self.forms),
         }[capability]
 
 

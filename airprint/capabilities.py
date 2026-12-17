@@ -7,18 +7,17 @@ import struct
 import uuid
 from collections.abc import Iterable
 
+from .device import PrinterProfile, printer_profile
 from .ipp import (
-    IPP_MEDIA_SIZES,
     _encode_attribute,
     _encode_beg_collection,
     _encode_boolean_attribute,
     _encode_end_collection,
-    _encode_media_col_entry,
+    _encode_media_size_member,
     _encode_member_integer,
     _encode_range_attribute,
     _encode_text_attribute,
 )
-from .printers import get_default_media, is_color_printer
 from .settings import (
     IPP_OP_CANCEL_JOB,
     IPP_OP_GET_JOB_ATTRIBUTES,
@@ -83,9 +82,6 @@ def _identity(printer_name: str, host_ip: str, hostname: str) -> bytes:
 def _fixed_capabilities() -> bytes:
     return b"".join(
         (
-            _texts("ipp-features-supported", "airprint-1.8"),
-            _integers("printer-state", 3, tag=IPP_TAG_ENUM),
-            _texts("printer-state-reasons", "none"),
             _texts(
                 "document-format-supported",
                 "application/pdf",
@@ -111,7 +107,6 @@ def _fixed_capabilities() -> bytes:
             _texts("charset-supported", "utf-8", tag=IPP_TAG_CHARSET),
             _texts("natural-language-configured", "en-us", tag=IPP_TAG_LANGUAGE),
             _texts("generated-natural-language-supported", "en-us", tag=IPP_TAG_LANGUAGE),
-            _integers("pages-per-minute", 10),
             _integers("orientation-requested-default", 3, tag=IPP_TAG_ENUM),
             _integers("orientation-requested-supported", 3, 4, 5, 6, tag=IPP_TAG_ENUM),
             _texts("sides-default", "one-sided"),
@@ -119,14 +114,10 @@ def _fixed_capabilities() -> bytes:
             _encode_range_attribute("copies-supported", 1, 99),
             _integers("copies-default", 1),
             _texts("ipp-versions-supported", "1.1", "2.0"),
-            _texts("multiple-document-jobs-supported", "false"),
-            _encode_boolean_attribute("printer-is-accepting-jobs", True),
-            _integers("queued-job-count", 0),
+            _encode_boolean_attribute("multiple-document-jobs-supported", False),
             _texts("pdl-override-supported", "not-attempted"),
             _texts("compression-supported", "none"),
-            _integers("print-quality-default", 4, tag=IPP_TAG_ENUM),
-            _integers("print-quality-supported", 3, 4, 5, tag=IPP_TAG_ENUM),
-            _integers("printer-type", 5),
+            _texts("which-jobs-supported", "not-completed", "completed", "all"),
         )
     )
 
@@ -154,73 +145,55 @@ def _media_size_collection(name: str, width: float, height: float) -> bytes:
     )
 
 
-def _media_collections(media: list[str]) -> bytes:
+def _media_collections(media: dict[str, tuple[float, float]]) -> bytes:
     sizes = []
     database = []
-    for index, keyword in enumerate(media):
-        width, height = IPP_MEDIA_SIZES[keyword]
+    for index, (width, height) in enumerate(media.values()):
         sizes.append(_media_size_collection("media-size-supported" if index == 0 else "", width, height))
-        database.append(_encode_media_col_entry("media-col-database" if index == 0 else "", width, height))
+        database.append(_media_collection("media-col-database" if index == 0 else "", width, height))
     return b"".join(sizes + database)
 
 
-def _media_attributes(default: str) -> bytes:
-    media = list(
-        dict.fromkeys(
-            (
-                default,
-                "iso_a4_210x297mm",
-                "na_letter_8.5x11in",
-                "iso_a5_148x210mm",
-                "iso_a6_105x148mm",
-                "iso_a7_74x105mm",
-                "iso_a8_52x74mm",
-                "na_legal_8.5x14in",
-                "na_index-4x6_4x6in",
-                "om_small-photo_100x150mm",
-            )
-        )
-    )
-    margins = b"".join(
-        _integers(f"media-{side}-margin-supported", 423, 0, 635) for side in ("bottom", "left", "right", "top")
-    )
-    width, height = IPP_MEDIA_SIZES[default]
-    ready = b"".join(_encode_media_col_entry(name, width, height) for name in ("media-col-default", "media-col-ready"))
+def _media_collection(name: str, width: float, height: float) -> bytes:
+    return _encode_beg_collection(name) + _encode_media_size_member(width, height) + _encode_end_collection()
+
+
+def _media_attributes(default: str, media: dict[str, tuple[float, float]]) -> bytes:
+    width, height = media[default]
+    ready = _media_collection("media-col-default", width, height)
     return b"".join(
         (
             _texts("media-default", default),
             _texts("media-supported", *media),
-            _texts("media-ready", default),
-            _texts(
-                "media-col-supported",
-                "media-size",
-                "media-top-margin",
-                "media-left-margin",
-                "media-right-margin",
-                "media-bottom-margin",
-                "media-type",
-                "media-source",
-            ),
-            margins,
-            _texts("media-source-supported", "main", "auto"),
-            _texts("media-type-supported", "stationery", "auto"),
+            _texts("media-col-supported", "media-size"),
             ready,
             _media_collections(media),
         )
     )
 
 
+def _live_status(profile: PrinterProfile) -> bytes:
+    return b"".join(
+        (
+            _integers("printer-state", profile.state, tag=IPP_TAG_ENUM),
+            _texts("printer-state-reasons", *profile.reasons),
+            _integers("queued-job-count", profile.queued),
+            _encode_boolean_attribute("printer-is-accepting-jobs", profile.accepting),
+        )
+    )
+
+
 def _build_printer_attributes(printer_name: str, host_ip: str) -> bytes:
     hostname = socket.gethostname()
-    color = is_color_printer(printer_name)
-    media = get_default_media(printer_name)
-    logger.info("Active printer default media detected: %s", media)
+    profile = printer_profile(printer_name)
+    logger.info("Active printer default media detected: %s", profile.default_media)
     return b"".join(
         (
             bytes([IPP_TAG_PRINTER]),
             _identity(printer_name, host_ip, hostname),
             _fixed_capabilities(),
-            _color_attributes(color),
-            _media_attributes(media),
+            _live_status(profile),
+            _color_attributes(profile.color),
+            _media_attributes(profile.default_media, profile.media),
         )
     )

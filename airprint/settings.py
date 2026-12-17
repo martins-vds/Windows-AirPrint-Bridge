@@ -118,6 +118,11 @@ logging.getLogger().handlers = []
 # ---------------------------------------------------------------------------
 CONFIG_FILE: Path = _app_dir / "config.json"
 
+
+def job_state_path() -> Path:
+    return CONFIG_FILE.with_name("jobs.sqlite3")
+
+
 _CONFIG_DEFAULTS: dict[str, Any] = {
     **asdict(ResourceLimits()),
     "printer_name": "",

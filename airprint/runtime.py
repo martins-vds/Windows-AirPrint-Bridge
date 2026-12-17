@@ -18,7 +18,8 @@ from .discovery import MDNSAdvertiser, get_local_ip
 from .http import IPPRequestHandler, ThreadedIPPServer
 from .limits import ResourceLimits
 from .printers import get_default_printer
-from .settings import IPP_PORT, configure_logging, load_config, logger
+from .settings import IPP_PORT, configure_logging, job_state_path, load_config, logger
+from .tracking import JobRegistry
 
 
 def _serve(server: ThreadedIPPServer, stop: threading.Event, errors: list[Exception]) -> None:
@@ -60,7 +61,8 @@ def main(shutdown_event: threading.Event) -> None:
         host_ip = address
 
     with ExitStack() as cleanup:
-        server = ThreadedIPPServer(("0.0.0.0", IPP_PORT), ConfiguredHandler, limits=limits)
+        jobs = JobRegistry(job_state_path(), limits)
+        server = ThreadedIPPServer(("0.0.0.0", IPP_PORT), ConfiguredHandler, limits=limits, jobs=jobs)
         cleanup.callback(server.server_close)
         advertiser = MDNSAdvertiser(printer, address, IPP_PORT)
         cleanup.callback(advertiser.unregister)

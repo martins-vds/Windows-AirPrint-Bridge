@@ -17,13 +17,16 @@ from PIL import Image
 
 import airprint_bridge as bridge
 from airprint.limits import ResourceLimitExceeded, ResourceLimits
-from tests.test_ipp_behavior import request_packet
+from tests.test_ipp_behavior import _wire_attribute
+from tests.test_ipp_behavior import client_packet as request_packet
+from tests.test_ipp_behavior import pdf_document as pdf_document
 from tests.test_raster_behavior import raster_file
 
 
 @pytest.fixture
-def resource_servers():
+def resource_servers(printer_system):
     running = []
+    windows, _, _ = printer_system
 
     def start(spooler=None, *, observe_connection=None, before_finish=None, **options):
         workers = []
@@ -43,7 +46,19 @@ def resource_servers():
                         before_finish()
 
         if spooler is not None:
-            Handler.spooler = staticmethod(spooler)
+
+            def submit(file_path, printer_name, *, progress, **options):
+                identifier = windows.queue_job(printer_name, progress.document_name)
+                progress.started(identifier)
+                try:
+                    spooler(file_path, printer_name, **options)
+                except BaseException:
+                    windows.jobs.pop(identifier, None)
+                    raise
+                windows.jobs[identifier]["Status"] = 0
+                return identifier
+
+            Handler.spooler = staticmethod(submit)
         server = bridge.ThreadedIPPServer(("127.0.0.1", 0), Handler, **options)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
@@ -80,7 +95,7 @@ def test_shutdown_closes_idle_persistent_connections(resource_servers):
             assert client.recv(1) == b""
 
 
-def test_shutdown_finishes_spooling_before_closing_and_reclaims_the_document(resource_servers, tmp_path):
+def test_shutdown_finishes_spooling_before_closing_and_reclaims_the_document(resource_servers, tmp_path, pdf_document):
     started = threading.Event()
     release = threading.Event()
     stopped = threading.Event()
@@ -89,7 +104,7 @@ def test_shutdown_finishes_spooling_before_closing_and_reclaims_the_document(res
 
     def spool(path, printer, **options):
         documents.append(Path(path))
-        assert Path(path).read_bytes() == b"%PDF-review"
+        assert Path(path).read_bytes() == pdf_document
         started.set()
         assert release.wait(timeout=3)
 
@@ -104,7 +119,7 @@ def test_shutdown_finishes_spooling_before_closing_and_reclaims_the_document(res
     client = http.client.HTTPConnection(host, port, timeout=3)
     stopper = threading.Thread(target=stop)
     try:
-        client.request("POST", "/ipp/print", body=request_packet(2, document=b"%PDF-review"))
+        client.request("POST", "/ipp/print", body=request_packet(2, document=pdf_document))
         assert started.wait(timeout=3)
         stopper.start()
         assert stopped.wait(timeout=3)
@@ -524,10 +539,17 @@ def test_decoded_job_over_budget_returns_ipp_entity_too_large_without_spooling(r
     server = resource_servers(spool, limits=ResourceLimits(max_raster_bytes=31))
     host, port = server.server_address
     with closing(http.client.HTTPConnection(host, port, timeout=3)) as client:
-        client.request("POST", "/ipp/print", body=request_packet(2, document=raster_file(kind)))
+        mime = {"URF": "image/urf", "PWG": "image/pwg-raster"}[kind]
+        client.request(
+            "POST",
+            "/ipp/print",
+            body=request_packet(
+                2, attributes=_wire_attribute("document-format", mime, 0x49), document=raster_file(kind)
+            ),
+        )
         response = client.getresponse()
         assert response.status == 200
-        assert response.read()[:8] == b"\x02\x00\x04\x08\x00\x00\x00\x2a"
+        assert response.read()[:8] == b"\x01\x01\x04\x08\x00\x00\x00\x2a"
     assert printed == []
 
 

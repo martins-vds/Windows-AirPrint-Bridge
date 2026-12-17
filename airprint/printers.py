@@ -203,8 +203,8 @@ def is_color_printer(printer_name: str) -> bool:
         return True
 
 
-def _paper_sizes_match(first: tuple[float, float], second: tuple[float, float]) -> bool:
-    return all(abs(left - right) < 3.0 for left, right in zip(sorted(first), sorted(second)))
+def _paper_sizes_match(first: tuple[float, float], second: tuple[float, float], *, tolerance_mm: float = 3.0) -> bool:
+    return all(abs(left - right) < tolerance_mm for left, right in zip(sorted(first), sorted(second)))
 
 
 _STANDARD_FORM_NAMES = (

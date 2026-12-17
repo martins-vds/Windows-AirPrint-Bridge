@@ -95,7 +95,15 @@ def test_unreadable_or_unwritable_path_reports_failure_and_preserves_defaults(pr
 
 @pytest.mark.parametrize(
     "name",
-    ["max_request_bytes", "max_request_workers", "max_raster_bytes", "log_max_bytes", "log_backup_count"],
+    [
+        "max_request_bytes",
+        "max_request_workers",
+        "max_raster_bytes",
+        "log_max_bytes",
+        "log_backup_count",
+        "max_tracked_jobs",
+        "finished_retention_minutes",
+    ],
 )
 @pytest.mark.parametrize("invalid", [True, 1.5, "2", None, 0, -1])
 def test_invalid_integer_resource_policies_fail_explicitly(name, invalid):

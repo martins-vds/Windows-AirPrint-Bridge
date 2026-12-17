@@ -9,6 +9,9 @@ __pycache__/
 
 # Logs
 *.log
+*.log.[0-9]*
+jobs.sqlite3
+jobs.sqlite3-*
 
 # Environment
 .env

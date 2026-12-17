@@ -15,6 +15,7 @@ import pytest
 import airprint_bridge as bridge
 from airprint.ipp import AttributeReader
 from tests.ipp_wire import response_groups
+from tests.test_printing_behavior import print_device as print_device
 
 
 @pytest.fixture
@@ -23,7 +24,10 @@ def request_finished():
 
 
 @pytest.fixture
-def endpoint(request_finished):
+def endpoint(request_finished, printer_system):
+    spooler, _, _ = printer_system
+    spooler.printers['<Canon & "Office">'] = spooler.printers.pop("Canon")
+
     class ConfiguredHandler(bridge.IPPRequestHandler):
         printer_name = '<Canon & "Office">'
         host_ip = "127.0.0.1"
@@ -48,6 +52,27 @@ def endpoint(request_finished):
 
 def request_packet(operation, version=(1, 1), request_id=42, attributes=b"", document=b""):
     return struct.pack("!BBHi", *version, operation, request_id) + b"\x01" + attributes + b"\x03" + document
+
+
+def _wire_attribute(name, value, tag=None):
+    name_bytes = name.encode("ascii")
+    if isinstance(value, int):
+        raw = struct.pack("!i", value)
+        tag = tag or (0x23 if name == "orientation-requested" else 0x21)
+    else:
+        raw = value.encode("utf-8")
+        tag = tag or 0x44
+    return bytes([tag]) + struct.pack("!H", len(name_bytes)) + name_bytes + struct.pack("!H", len(raw)) + raw
+
+
+def client_packet(operation, version=(1, 1), request_id=42, attributes=b"", document=b"", job_attributes=b""):
+    mandatory = (
+        _wire_attribute("attributes-charset", "utf-8", 0x47)
+        + _wire_attribute("attributes-natural-language", "en-us", 0x48)
+        + _wire_attribute("printer-uri", "ipp://127.0.0.1:631/ipp/print", 0x45)
+    )
+    fields = mandatory + attributes + (b"\x02" + job_attributes if job_attributes else b"")
+    return request_packet(operation, version, request_id, fields, document)
 
 
 def test_header_parsing_accepts_a_header_without_requiring_the_attribute_body():
@@ -128,7 +153,8 @@ def test_explicit_media_takes_priority_over_a_paper_size_in_the_job_title():
 @pytest.mark.parametrize("operation", [0x0004, 0x0008, 0x000A])
 @pytest.mark.parametrize("chunked", [False, True])
 def test_nonprinting_operations_echo_version_and_request_id(endpoint: tuple[str, int], caplog, operation, chunked):
-    packet = request_packet(operation)
+    attributes = _wire_attribute("job-id", 987654) if operation == 8 else b""
+    packet = client_packet(operation, attributes=attributes)
     body = iter([packet[:4], packet[4:]]) if chunked else packet
     connection = http.client.HTTPConnection(*endpoint, timeout=3)
     try:
@@ -139,7 +165,7 @@ def test_nonprinting_operations_echo_version_and_request_id(endpoint: tuple[str,
         assert response.getheader("Content-Type") == "application/ipp"
         length = response.getheader("Content-Length")
         assert length is not None and int(length) == len(data)
-        assert data[:8] == b"\x01\x01\x00\x00\x00\x00\x00\x2a"
+        assert struct.unpack("!BBHi", data[:8]) == (1, 1, 0x0406 if operation == 8 else 0, 42)
         assert b"attributes-charset\x00\x05utf-8" in data
         assert b"attributes-natural-language\x00\x05en-us" in data
         assert data[-1:] == b"\x03"
@@ -150,15 +176,20 @@ def test_nonprinting_operations_echo_version_and_request_id(endpoint: tuple[str,
     )
 
 
-@pytest.mark.parametrize("packet,operation", [(b"", None), (b"\x01\x01", None), (request_packet(0x7FFF), 0x7FFF)])
-def test_bad_requests_return_ipp_bad_request_not_http_failure(endpoint: tuple[str, int], caplog, packet, operation):
+@pytest.mark.parametrize(
+    "packet,operation,status",
+    [(b"", None, 0x0400), (b"\x01\x01", None, 0x0400), (client_packet(0x7FFF), 0x7FFF, 0x0501)],
+)
+def test_bad_requests_return_an_ipp_error_not_http_failure(
+    endpoint: tuple[str, int], caplog, packet, operation, status
+):
     connection = http.client.HTTPConnection(*endpoint, timeout=3)
     try:
         connection.request("POST", "/ipp/print", body=packet)
         response = connection.getresponse()
         data = response.read()
         assert response.status == 200
-        assert struct.unpack("!H", data[2:4])[0] == 0x0400
+        assert struct.unpack("!H", data[2:4])[0] == status
     finally:
         connection.close()
     if operation is not None:
@@ -223,6 +254,31 @@ def test_job_options_are_decoded_from_wire_values():
     }
 
 
+def test_legacy_media_collection_encoder_preserves_units_types_and_multiple_forms():
+    attributes = bridge._encode_media_col_entry(
+        "media-col", 101.63, 152.42, margin_hmm=317, media_source="manual", media_type="labels"
+    )
+    attributes += bridge._encode_media_col_entry(
+        "", 210, 297, margin_hmm=0, media_source="alternate", media_type="stationery"
+    )
+    _, groups = response_groups(bridge.build_ipp_response(19, 0, b"\x04" + attributes))
+    tag, forms = groups[4]["media-col"]
+    assert tag == 0x34
+    assert len(forms) == 2
+    assert forms[0]["media-size"] == (
+        0x34,
+        {"x-dimension": (0x21, 10163), "y-dimension": (0x21, 15242)},
+    )
+    for member in ("media-top-margin", "media-bottom-margin", "media-left-margin", "media-right-margin"):
+        assert forms[0][member] == (0x21, 317)
+        assert forms[1][member] == (0x21, 0)
+    assert forms[0]["media-source"] == (0x44, "manual")
+    assert forms[0]["media-type"] == (0x44, "labels")
+    assert forms[1]["media-size"][1]["y-dimension"] == (0x21, 29700)
+    assert forms[1]["media-source"] == (0x44, "alternate")
+    assert forms[1]["media-type"] == (0x44, "stationery")
+
+
 def test_media_collection_members_and_utf8_job_names():
     attributes = (
         b"\x42\x00\x08job-name\x00\x05caf\xc3\xa9"
@@ -274,17 +330,6 @@ def _post(endpoint: tuple[str, int], packet):
         connection.close()
 
 
-def _wire_attribute(name, value, tag=None):
-    name_bytes = name.encode("ascii")
-    if isinstance(value, int):
-        raw = struct.pack("!i", value)
-        tag = tag or (0x23 if name == "orientation-requested" else 0x21)
-    else:
-        raw = value.encode("utf-8")
-        tag = tag or 0x44
-    return bytes([tag]) + struct.pack("!H", len(name_bytes)) + name_bytes + struct.pack("!H", len(raw)) + raw
-
-
 @pytest.fixture
 def pdf_document():
     with pymupdf.open() as document:
@@ -295,117 +340,32 @@ def pdf_document():
 
 @pytest.fixture
 def job_directory(monkeypatch, tmp_path):
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    return tmp_path
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(directory))
+    return directory
 
 
-def _assert_job_warnings(caplog, expected):
-    messages = [record.getMessage().casefold() for record in caplog.records if record.levelname == "WARNING"]
-    assert len(messages) == len(expected)
-    for fragments in expected:
-        assert any(all(fragment.casefold() in message for fragment in fragments) for message in messages)
-
-
-@pytest.mark.parametrize(
-    "attributes,changed,warnings",
-    [
-        ({}, {}, []),
-        (
-            {
-                "media": "iso_a4_210x297mm",
-                "copies": 3,
-                "print-color-mode": "monochrome",
-                "orientation-requested": 5,
-                "job-name": "Invoice",
-            },
-            {
-                "media_size_mm": (210.0, 297.0),
-                "copies": 3,
-                "color_mode": "monochrome",
-                "orientation_requested": 5,
-                "job_name": "Invoice",
-            },
-            [],
-        ),
-        ({"copies": -4}, {"copies": 1}, []),
-        ({"copies": 100}, {"copies": 99}, []),
-        (
-            {"copies": "three", "orientation-requested": "up"},
-            {},
-            [("copies", "three"), ("orientation-requested", "up")],
-        ),
-        ({"media": "vendor_roll"}, {}, [("media", "vendor_roll")]),
-    ],
-)
-def test_print_job_forwards_document_options_and_reclaims_temporary_files(
-    endpoint, request_finished, monkeypatch, pdf_document, job_directory, caplog, attributes, changed, warnings
+@pytest.mark.parametrize("copies", [1, 3])
+def test_print_job_produces_the_requested_copies_and_reclaims_documents(
+    endpoint, print_device, pdf_document, job_directory, copies
 ):
-    calls = []
-
-    def spool(path, printer, **options):
-        assert Path(path).read_bytes() == pdf_document
-        with pymupdf.open(path) as document:
-            assert len(document) == 1
-        calls.append((printer, options))
-
-    monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
-    encoded = b"".join(_wire_attribute(name, value) for name, value in attributes.items())
-    header, groups = response_groups(_post(endpoint, request_packet(2, attributes=encoded, document=pdf_document)))
-    assert header == (1, 1, 0, 42)
-    assert groups[2] == {
-        "job-id": (0x21, [42]),
-        "job-uri": (0x45, ["ipp://127.0.0.1:631/ipp/print/job/42"]),
-        "job-state": (0x23, [9]),
-    }
-    options = {
-        "media_size_mm": None,
-        "copies": 1,
-        "color_mode": None,
-        "orientation_requested": None,
-        "job_name": None,
-    }
-    options.update(changed)
-    assert calls == [('<Canon & "Office">', options)]
-    assert list(job_directory.iterdir()) == []
-    _assert_job_warnings(caplog, warnings)
-    assert request_finished.wait(timeout=3)
-    assert any("spooled" in message.casefold() and "42" in message for message in caplog.messages)
-
-
-@pytest.mark.parametrize(
-    "width,height,expected,warnings",
-    [
-        (10000, 15000, (100.0, 150.0), []),
-        (100, 15000, (1.0, 150.0), []),
-        (0, 15000, None, [("nonpositive", "media-col", "x-dimension", "0")]),
-        (-1, 15000, None, [("nonpositive", "media-col", "x-dimension", "-1")]),
-        ("bad-width", 15000, None, [("invalid", "media-col", "bad-width")]),
-    ],
-)
-def test_print_job_uses_positive_media_collection_dimensions(
-    endpoint, monkeypatch, pdf_document, job_directory, caplog, width, height, expected, warnings
-):
-    received = []
-
-    def spool(path, printer, **options):
-        with pymupdf.open(path) as document:
-            assert len(document) == 1
-        received.append(options["media_size_mm"])
-
-    monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
-    attributes = (
-        _wire_attribute("media-col", "", 0x34)
-        + _wire_attribute("", "x-dimension", 0x4A)
-        + _wire_attribute("", width)
-        + _wire_attribute("", "y-dimension", 0x4A)
-        + _wire_attribute("", height)
-        + b"\x37\x00\x00\x00\x00"
+    _, device, _, _ = print_device
+    response = _post(
+        endpoint,
+        client_packet(
+            2,
+            attributes=_wire_attribute("job-name", "Invoice", 0x42),
+            job_attributes=_wire_attribute("copies", copies),
+            document=pdf_document,
+        ),
     )
-    response = _post(endpoint, request_packet(2, attributes=attributes, document=pdf_document))
-    assert response[:4] == b"\x01\x01\x00\x00"
-    assert received == [expected]
+    header, groups = response_groups(response)
+    assert header == (1, 1, 0, 42)
+    assert groups[2]["job-state"] == (0x23, [3])
+    assert device.jobs[0].title.startswith("Invoice")
+    assert device.jobs[0].sheets == copies
     assert list(job_directory.iterdir()) == []
-    _assert_job_warnings(caplog, warnings)
 
 
 def test_missing_document_is_rejected_without_spooling(endpoint, monkeypatch, job_directory, caplog):
@@ -413,44 +373,35 @@ def test_missing_document_is_rejected_without_spooling(endpoint, monkeypatch, jo
         pytest.fail("A document-less job must not reach the printer")
 
     monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
-    response = _post(endpoint, request_packet(2))
+    response = _post(endpoint, client_packet(2))
     assert struct.unpack("!Hi", response[2:8]) == (0x0400, 42)
     assert list(job_directory.iterdir()) == []
-    errors = [record for record in caplog.records if record.exc_info]
-    assert len(errors) == 1
-    assert "document" in errors[0].getMessage().casefold()
-    assert errors[0].exc_info is not None
-    assert "document" in str(errors[0].exc_info[1]).casefold()
+    assert any(
+        "document" in record.getMessage().casefold() and record.levelname == "WARNING" for record in caplog.records
+    )
 
 
 def test_printer_failure_is_reported_and_temporary_document_is_removed(
-    endpoint, monkeypatch, pdf_document, job_directory, caplog
+    endpoint, print_device, pdf_document, job_directory, caplog
 ):
-    def spool(path, printer, **options):
-        with pymupdf.open(path) as document:
-            assert len(document) == 1
-        raise OSError("Printer went offline")
-
-    monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
-    response = _post(endpoint, request_packet(2, document=pdf_document))
+    windows, device, _, _ = print_device
+    device.failures["draw"] = OSError("Printer went offline")
+    response = _post(endpoint, client_packet(2, document=pdf_document))
     assert struct.unpack("!Hi", response[2:8]) == (0x0500, 42)
     assert list(job_directory.iterdir()) == []
     errors = [record for record in caplog.records if record.exc_info]
-    assert len(errors) == 1
-    assert "spool" in errors[0].getMessage().casefold()
-    assert errors[0].exc_info is not None
-    assert isinstance(errors[0].exc_info[1], OSError)
-    assert str(errors[0].exc_info[1]) == "Printer went offline"
+    assert any(
+        isinstance(record.exc_info[1], OSError) and str(record.exc_info[1]) == "Printer went offline"
+        for record in errors
+    )
+    assert not windows.jobs
+    assert device.jobs[0].state == "cancelled"
 
 
 def test_cleanup_failure_reports_the_retained_file_and_cause_without_losing_a_queued_job(
-    endpoint, monkeypatch, pdf_document, job_directory, caplog
+    endpoint, print_device, monkeypatch, pdf_document, job_directory, caplog
 ):
-    queued = []
-
-    def spool(path, printer, **options):
-        queued.append(Path(path).read_bytes())
-
+    _, device, _, _ = print_device
     unlink = Path.unlink
 
     def locked_file(path, *, missing_ok=False):
@@ -458,12 +409,11 @@ def test_cleanup_failure_reports_the_retained_file_and_cause_without_losing_a_qu
             raise PermissionError(errno.EACCES, "File is still open", str(path))
         return unlink(path, missing_ok=missing_ok)
 
-    monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
     with monkeypatch.context() as filesystem:
         filesystem.setattr(Path, "unlink", locked_file)
-        header, _ = response_groups(_post(endpoint, request_packet(2, document=pdf_document)))
+        header, _ = response_groups(_post(endpoint, client_packet(2, document=pdf_document)))
     assert header == (1, 1, 0, 42)
-    assert queued == [pdf_document]
+    assert device.jobs[0].state == "queued"
     retained = list(job_directory.iterdir())
     assert len(retained) == 1
     errors = [record for record in caplog.records if record.exc_info]
@@ -478,32 +428,29 @@ def test_cleanup_failure_reports_the_retained_file_and_cause_without_losing_a_qu
 
 @pytest.mark.parametrize("kind", ["URF", "PWG"])
 def test_raster_job_is_converted_before_spooling_and_all_generated_files_are_removed(
-    endpoint, monkeypatch, job_directory, kind
+    endpoint, print_device, job_directory, kind
 ):
     from tests.test_raster_behavior import raster_file
 
-    received = []
-
-    def spool(path, printer, **options):
-        with pymupdf.open(path) as document:
-            received.append((len(document), document[0].rect.width))
-
-    monkeypatch.setattr(bridge.IPPRequestHandler, "spooler", staticmethod(spool))
-    response = _post(endpoint, request_packet(2, document=raster_file(kind)))
+    _, device, _, _ = print_device
+    mime = {"URF": "image/urf", "PWG": "image/pwg-raster"}[kind]
+    response = _post(
+        endpoint,
+        client_packet(2, attributes=_wire_attribute("document-format", mime, 0x49), document=raster_file(kind)),
+    )
     assert response[:4] == b"\x01\x01\x00\x00"
-    assert received == [(1, pytest.approx(32 * 72 / 300))]
+    assert device.jobs[0].state == "queued"
+    assert len(device.jobs[0].page_colors) == 1
     assert list(job_directory.iterdir()) == []
 
 
 @pytest.mark.parametrize("version", [(1, 1), (2, 0)])
-def test_get_job_attributes_describes_a_completed_job(endpoint, version):
-    header, groups = response_groups(_post(endpoint, request_packet(9, version=version, request_id=73)))
-    assert header == (*version, 0, 73)
-    assert groups[2] == {
-        "job-id": (0x21, [73]),
-        "job-state": (0x23, [9]),
-        "job-state-reasons": (0x44, ["job-completed-successfully"]),
-    }
+def test_unknown_job_does_not_invent_completion_in_either_supported_version(endpoint, version):
+    header, groups = response_groups(
+        _post(endpoint, client_packet(9, version=version, request_id=73, attributes=_wire_attribute("job-id", 987654)))
+    )
+    assert header == (*version, 0x0406, 73)
+    assert 2 not in groups
 
 
 @pytest.mark.parametrize("version", [(1, 1), (2, 0)])
@@ -512,7 +459,7 @@ def test_get_printer_attributes_operation_uses_the_configured_printer(endpoint, 
 
     spooler, _, _ = printer_system
     spooler.printers = {'<Canon & "Office">': driver_mode()}
-    header, groups = response_groups(_post(endpoint, request_packet(11, version=version, request_id=19)))
+    header, groups = response_groups(_post(endpoint, client_packet(11, version=version, request_id=19)))
     assert header == (*version, 0, 19)
     assert groups[4]["printer-name"] == (0x42, ['<Canon & "Office">'])
     assert groups[4]["printer-uri-supported"] == (0x45, ["ipp://127.0.0.1:631/ipp/print"])
@@ -589,7 +536,7 @@ def test_a_complete_ipp_packet_does_not_make_incomplete_chunk_framing_valid(endp
 def test_chunk_extensions_and_trailers_do_not_corrupt_the_ipp_packet(endpoint, trailer_end):
     title = b"A photo queued from the Canon printer status page"
     attribute = b"\x42\x00\x08job-name" + struct.pack("!H", len(title)) + title
-    packet = request_packet(4, version=(2, 0), request_id=0x01020304, attributes=attribute)
+    packet = client_packet(4, version=(2, 0), request_id=0x01020304, attributes=attribute)
     body = (
         f'{len(packet):X};client="air;print";finished=yes\r\n'.encode()
         + packet

@@ -19,10 +19,11 @@ def start_call(call: Callable[..., object], *arguments: object) -> Future[object
 
 
 class Server:
-    def __init__(self, address, handler, limits):
+    def __init__(self, address, handler, limits, jobs):
         self.address = address
         self.handler = handler
         self.limits = limits
+        self.jobs = jobs
         self.started = threading.Event()
         self.stopped = threading.Event()
         self.stop = threading.Event()
@@ -53,10 +54,10 @@ class Servers:
         self.bind_error = None
         self.serve_error = None
 
-    def __call__(self, address, handler, *, limits):
+    def __call__(self, address, handler, *, limits, jobs):
         if self.bind_error:
             raise self.bind_error
-        server = Server(address, handler, limits)
+        server = Server(address, handler, limits, jobs)
         server.failure = self.serve_error
         self.created.append(server)
         self.bound.set()

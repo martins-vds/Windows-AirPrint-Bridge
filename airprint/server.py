@@ -6,12 +6,15 @@ import socket
 import sys
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from socketserver import ThreadingMixIn
+from tempfile import TemporaryDirectory
 
 from .limits import ResourceLimits
 from .settings import logger
+from .tracking import JobRegistry
 
 
 def _disconnect(request: socket.socket) -> None:
@@ -39,6 +42,7 @@ class ThreadedIPPServer(ThreadingMixIn, HTTPServer):
         bind_and_activate: bool = True,
         *,
         limits: ResourceLimits | None = None,
+        jobs: JobRegistry | None = None,
     ):
         self.limits = limits or ResourceLimits()
         self._lock = threading.Lock()
@@ -46,7 +50,16 @@ class ThreadedIPPServer(ThreadingMixIn, HTTPServer):
         self._requests: set[socket.socket] = set()
         self._printing: set[socket.socket] = set()
         self._closing = False
-        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+        self._cleanup = ExitStack()
+        try:
+            if jobs is None:
+                directory = self._cleanup.enter_context(TemporaryDirectory(prefix="airprint_jobs_"))
+                jobs = JobRegistry(Path(directory) / "jobs.sqlite3", self.limits)
+            self.jobs = jobs
+            super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+        except BaseException:
+            self._cleanup.close()
+            raise
 
     @property
     def stopping(self) -> bool:
@@ -138,4 +151,7 @@ class ThreadedIPPServer(ThreadingMixIn, HTTPServer):
 
     def server_close(self):
         self._close_readers()
-        super().server_close()
+        try:
+            super().server_close()
+        finally:
+            self._cleanup.close()

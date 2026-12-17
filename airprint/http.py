@@ -5,33 +5,19 @@ from __future__ import annotations
 import html
 from http.server import BaseHTTPRequestHandler
 from io import BufferedIOBase
+from typing import ClassVar
 
-from .capabilities import _build_printer_attributes
 from .ipp import (
-    _encode_enum_attribute,
-    _encode_integer_attribute,
-    _encode_text_attribute,
     build_ipp_response,
     parse_ipp_request,
 )
-from .jobs import InvalidPrintJob, spool_job
+from .jobs import DocumentSpooler
 from .limits import ResourceLimitExceeded, check_budget
+from .operations import process_ipp
 from .server import ThreadedIPPServer as ThreadedIPPServer
 from .settings import (
-    IPP_OP_CANCEL_JOB,
-    IPP_OP_GET_JOB_ATTRIBUTES,
-    IPP_OP_GET_JOBS,
-    IPP_OP_GET_PRINTER_ATTRIBUTES,
     IPP_OP_PRINT_JOB,
-    IPP_OP_VALIDATE_JOB,
-    IPP_PORT,
     IPP_STATUS_BAD_REQUEST,
-    IPP_STATUS_INTERNAL_ERROR,
-    IPP_STATUS_OK,
-    IPP_STATUS_TOO_LARGE,
-    IPP_TAG_JOB,
-    IPP_TAG_KEYWORD,
-    IPP_TAG_URI,
     logger,
 )
 from .windows import spool_to_printer
@@ -91,7 +77,7 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
     printer_name: str = ""
     host_ip: str = "127.0.0.1"
     protocol_version = "HTTP/1.1"
-    spooler = staticmethod(spool_to_printer)
+    spooler: ClassVar[DocumentSpooler] = staticmethod(spool_to_printer)
 
     def log_message(self, fmt: str, *args: object) -> None:
         logger.info("HTTP  %s  %s", self.address_string(), fmt % args)
@@ -127,19 +113,7 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
         if operation == IPP_OP_PRINT_JOB:
             self._handle_print_job(raw, request_id, major, minor)
             return
-        operations = {
-            IPP_OP_VALIDATE_JOB: self._handle_validate_job,
-            IPP_OP_CANCEL_JOB: self._handle_cancel_job,
-            IPP_OP_GET_JOBS: self._handle_get_jobs,
-            IPP_OP_GET_JOB_ATTRIBUTES: self._handle_get_job_attributes,
-            IPP_OP_GET_PRINTER_ATTRIBUTES: self._handle_get_printer_attributes,
-        }
-        handler = operations.get(operation)
-        if handler is None:
-            logger.warning("Unsupported IPP operation 0x%04X", operation)
-            self._send_ipp_error(request_id, IPP_STATUS_BAD_REQUEST)
-            return
-        handler(request_id, major, minor)
+        self._process(raw)
 
     def do_GET(self) -> None:
         safe_name = html.escape(self.printer_name)
@@ -163,55 +137,14 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
                     logger.info("Print-Job #%d not started: server stopping", request_id)
                     self.close_connection = True
                     return
-                self._spool_print_job(raw, request_id, major, minor)
+                self._process(raw)
         finally:
             self.close_connection = self.close_connection or self.server.stopping
 
-    def _spool_print_job(self, raw: bytes, request_id: int, major: int, minor: int) -> None:
-        try:
-            spool_job(raw, self.printer_name, self.spooler, limits=self.server.limits)
-        except ResourceLimitExceeded as error:
-            logger.warning("Print-Job #%d exceeds its resource budget: %s", request_id, error)
-            self._send_ipp_error(request_id, IPP_STATUS_TOO_LARGE)
-            return
-        except InvalidPrintJob:
-            logger.warning("Print-Job has no document", exc_info=True)
-            self._send_ipp_error(request_id, IPP_STATUS_BAD_REQUEST)
-            return
-        except Exception:
-            logger.exception("Spooling failed")
-            self._send_ipp_error(request_id, IPP_STATUS_INTERNAL_ERROR)
-            return
-        attributes = (
-            bytes([IPP_TAG_JOB])
-            + _encode_integer_attribute("job-id", request_id)
-            + _encode_text_attribute(
-                IPP_TAG_URI, "job-uri", f"ipp://{self.host_ip}:{IPP_PORT}/ipp/print/job/{request_id}"
-            )
-            + _encode_enum_attribute("job-state", 9)
+    def _process(self, raw: bytes) -> None:
+        self._send_raw_ipp(
+            process_ipp(raw, self.printer_name, self.host_ip, self.server.jobs, self.spooler, self.server.limits)
         )
-        self._send_raw_ipp(build_ipp_response(request_id, IPP_STATUS_OK, attributes, major, minor))
-        logger.info("Print-Job #%d spooled successfully", request_id)
-
-    def _handle_empty_operation(self, request_id: int, major: int, minor: int) -> None:
-        self._send_raw_ipp(build_ipp_response(request_id, IPP_STATUS_OK, version_major=major, version_minor=minor))
-
-    _handle_validate_job = _handle_empty_operation
-    _handle_get_jobs = _handle_empty_operation
-    _handle_cancel_job = _handle_empty_operation
-
-    def _handle_get_printer_attributes(self, request_id: int, major: int, minor: int) -> None:
-        attributes = _build_printer_attributes(self.printer_name, self.host_ip)
-        self._send_raw_ipp(build_ipp_response(request_id, IPP_STATUS_OK, attributes, major, minor))
-
-    def _handle_get_job_attributes(self, request_id: int, major: int, minor: int) -> None:
-        attributes = (
-            bytes([IPP_TAG_JOB])
-            + _encode_integer_attribute("job-id", request_id)
-            + _encode_enum_attribute("job-state", 9)
-            + _encode_text_attribute(IPP_TAG_KEYWORD, "job-state-reasons", "job-completed-successfully")
-        )
-        self._send_raw_ipp(build_ipp_response(request_id, IPP_STATUS_OK, attributes, major, minor))
 
     def _send_raw_ipp(self, data: bytes) -> None:
         self.send_response(200)

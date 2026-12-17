@@ -5,13 +5,19 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from tests.windows_fakes import WindowsError
+
 
 class PrintJob:
-    def __init__(self, title):
+    def __init__(self, title, identifier):
         self.title = title
+        self.identifier = identifier
         self.state = "printing"
         self.page_colors = []
         self.last_page = None
+        self.sheets = 0
+        self.started_pages = 0
+        self.transfers = []
 
 
 class Device:
@@ -59,14 +65,21 @@ class Device:
         self._live()
         self.backend.fail("StartDoc")
         assert self.job is None
-        self.job = PrintJob(title)
+        identifier = self.backend.spooler.queue_job(self.printer, title)
+        self.backend.spooler.jobs[identifier]["Status"] = 8
+        self.job = PrintJob(title, identifier)
         self.backend.jobs.append(self.job)
+
+    def GetSafeHdc(self):
+        self._live()
+        return self.handle
 
     def StartPage(self):
         self._live()
         self.backend.fail("StartPage")
         assert self.job is not None
         assert self.job.state == "printing" and self.page is None
+        self.job.started_pages += 1
         self.page = Image.new("RGB", (self.GetDeviceCaps(8), self.GetDeviceCaps(10)), "white")
 
     def GetHandleOutput(self):
@@ -80,7 +93,7 @@ class Device:
         assert self.job is not None and self.mode is not None
         assert self.page is not None
         image = self.page
-        if self.mode.Color == 1:
+        if self.mode.Color == 1 or not self.backend.spooler.color:
             image = image.convert("L").convert("RGB")
         self.job.last_page = image.copy()
         center = image.getpixel((image.width // 2, image.height // 2))
@@ -90,15 +103,22 @@ class Device:
     def EndDoc(self):
         self._live()
         self.backend.fail("EndDoc")
-        assert self.job is not None
+        assert self.job is not None and self.mode is not None
         assert self.job.state == "printing" and self.page is None
+        if self.job.identifier not in self.backend.spooler.jobs:
+            raise WindowsError(63, "EndDoc", "The print job was deleted")
         self.job.state = "queued"
+        self.backend.spooler.jobs[self.job.identifier]["Status"] = 0
+        sides = 1 if self.mode.Duplex == 1 else 2
+        self.job.sheets = (len(self.job.page_colors) + sides - 1) // sides
 
     def AbortDoc(self):
         self._live()
+        self.backend.fail("AbortDoc")
         assert self.job is not None
         assert self.job.state == "printing"
         self.job.state = "cancelled"
+        self.backend.spooler.jobs.pop(self.job.identifier, None)
         self.page = None
 
     def DeleteDC(self):
@@ -114,13 +134,23 @@ class GDI:
         self.devices = {}
         self.jobs = []
         self.failures = {}
+        self.hooks = {}
         self.max_raster_width = 0
         self.gui = SimpleNamespace(CreateDC=self.create_custom, DeleteDC=self.delete_raw)
         self.ui = SimpleNamespace(CreateDC=self.create_default, CreateDCFromHandle=self.from_handle)
 
     def fail(self, operation):
+        if operation in self.hooks:
+            self.hooks[operation]()
         if operation in self.failures:
             raise self.failures[operation]
+
+    def StartDoc(self, handle, docinfo):
+        title, output, datatype, flags = docinfo
+        assert output is None and datatype is None and flags == 0
+        device = self.devices[handle]
+        device.StartDoc(title)
+        return device.job.identifier
 
     def create_default(self):
         handle = 1000 + len(self.devices)
@@ -159,6 +189,7 @@ class GDI:
                 assert right > left and bottom > top
                 stretched = image.resize((right - left, bottom - top), Image.Resampling.NEAREST)
                 device.page.paste(stretched, (left, top))
+                device.job.transfers.append(rectangle)
 
         return DIB()
 

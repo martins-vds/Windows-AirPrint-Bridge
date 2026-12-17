@@ -40,6 +40,8 @@ class ResourceLimits:
     socket_timeout_seconds: float = 30
     log_max_bytes: int = 5 * 1024**2
     log_backup_count: int = 3
+    max_tracked_jobs: int = 1024
+    finished_retention_minutes: int = 10
 
     @classmethod
     def from_config(cls, config: Mapping[str, object]) -> ResourceLimits:
@@ -51,4 +53,8 @@ class ResourceLimits:
             socket_timeout_seconds=_socket_timeout(config, defaults.socket_timeout_seconds),
             log_max_bytes=_positive_integer(config, "log_max_bytes", defaults.log_max_bytes),
             log_backup_count=_positive_integer(config, "log_backup_count", defaults.log_backup_count),
+            max_tracked_jobs=_positive_integer(config, "max_tracked_jobs", defaults.max_tracked_jobs),
+            finished_retention_minutes=_positive_integer(
+                config, "finished_retention_minutes", defaults.finished_retention_minutes
+            ),
         )

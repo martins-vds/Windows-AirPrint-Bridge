@@ -7,37 +7,77 @@
 [![GitHub release](https://img.shields.io/github/v/release/salmanasmat/Windows-AirPrint-Bridge?color=brightgreen)](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases/latest)
 [![GitHub All Releases](https://img.shields.io/github/downloads/salmanasmat/Windows-AirPrint-Bridge/total)](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases)
 
-A production-ready, standalone Python script that acts as an AirPrint and IPP (Internet Printing Protocol) bridge server. It enables iOS (AirPrint) and Android (IPP Everywhere) devices connected to the same network to print documents to Windows printers—including legacy, offline printers that don't support Ethernet or Wi-Fi connections. Transform any offline printer into a network-accessible device, enabling seamless printing from phones and tablets over your local network.
+A Windows application that exposes an AirPrint-oriented discovery service and a subset of IPP (Internet Printing Protocol) operations. It lets compatible clients on the same local network submit documents to an installed Windows printer, including USB-connected printers without their own network interface. A working Windows printer driver is still required: on Windows ARM64, this bridge does not replace or emulate an unavailable ARM64 driver.
 
 Visit the official [Windows AirPrint Bridge website](https://www.salmanasmat.com/projects/windows-airprint-bridge/) for setup guides, troubleshooting, and FAQ.
 
 ## Features
 
-- **Native Zero-Configuration Discovery:** Broadcasts strictly compliant mDNS `_ipp._tcp.local.` and Apple AirPrint `_universal._sub._ipp._tcp.local.` services. Automatically binds to your active network interface.
-- **Strict iOS 18 Compatibility:** Implements Apple's required TXT record properties (like deterministic `UUID` matching and URF capability strings) to pass the strict iOS 18 discovery validation checks.
+- **AirPrint-oriented discovery:** Advertises mDNS `_ipp._tcp.local.` and the Apple `_universal._sub._ipp._tcp.local.` subtype on the detected network interface.
+- **Consistent printer identity:** Uses matching deterministic UUIDs and color-aware URF declarations in discovery and IPP responses. These declarations are not evidence of Apple certification or compatibility with every OS release.
 - **HTTP/1.1 & Chunked Transfer Encoding:** A custom HTTP server that natively handles the `Expect: 100-continue` and chunked HTTP payloads sent by iOS for large print jobs.
 - **Robust Headless PDF Rendering:** Avoids unreliable Windows shell commands (like `ShellExecute printto`) which break when Microsoft Edge is the default PDF viewer. Instead, it uses `PyMuPDF` to render documents natively.
 - **Scale-to-Fit & DPI-Aware 1:1 Rendering:** Dynamically parses IPP `media` paper size attributes (A4, A5, A6, 4×6" labels, etc.) and configures Windows printer `DEVMODE` settings per print job. Renders at true physical 1:1 scale using the printer's native DPI with automatic safety clamping, fixing shrunken prints on thermal label printers (like Zebra ZD220D).
 
 ## Supported Devices
 
-By strictly adhering to Apple AirPrint and standard IPP Everywhere requirements, this service achieves seamless driverless printing across platforms:
+Client compatibility depends on the client implementation, Windows driver, printer, and network. Full Apple AirPrint, PWG IPP Everywhere, and Mopria conformance has **not** been established, and this project makes no certification claim. Implementing selected IPP operations and advertising a Bonjour service is not equivalent to passing their complete conformance suites.
 
-- **iOS & iPadOS:** Fully tested and verified on iPhone (works fine). Supports virtually all versions from **iOS 4.2 up through iOS 18+**. Passes strict zero-configuration checks introduced in iOS 16–18.
-- **macOS:** Natively supported via Bonjour / AirPrint discovery.
-- **Android:** Implemented via standard IPP Everywhere / Mopria specifications *(untested by the author; see [Android Testing Disclaimer](#android-configuration-important))*.
+- **iOS & iPadOS:** Intended for AirPrint clients. The upstream project reports successful iPhone printing; there is no verified, comprehensive OS/device compatibility matrix for this build.
+- **macOS:** Intended for compatible Bonjour/IPP clients; interoperability must be checked with the actual client and printer.
+- **Android:** Compatible IPP print services may work, but Android/Mopria interoperability is not verified for this build. See [Android configuration](#android-configuration-important).
+
+### Implemented protocol scope
+
+The endpoint accepts IPP 1.1 and 2.0 messages for `Print-Job`, `Validate-Job`,
+`Get-Printer-Attributes`, `Get-Job-Attributes`, `Get-Jobs`, and `Cancel-Job`.
+Validation checks mandatory typed operation attributes, targets, formats,
+compression, and supported job settings. With `ipp-attribute-fidelity=true`,
+unsupported job settings are rejected; otherwise they are explicitly reported
+as ignored/substituted rather than silently accepted. `Validate-Job` performs
+the same settings validation without creating a job or submitting a document.
+
+Supported input formats are PDF, JPEG, PNG, Apple URF, and PWG Raster;
+`application/octet-stream` requests use content detection. Paper sizes and
+color capabilities come from the Windows driver. IPP printing uses one-sided
+output and supports software copies and orientation. Only media size is
+supported inside `media-col`; configurable margins, input trays, media types,
+duplex, and selectable print-quality modes are not advertised. Driver defaults
+are not presented as sensed, loaded-paper readiness. Backend query failures
+produce errors, not invented idle/ready states.
+
+Job IDs are allocated independently of request IDs and mapped to actual
+Windows queue jobs. A bounded `jobs.sqlite3` file beside `config.json` preserves
+identity and metadata across restarts; it does not retain document contents.
+The Windows document title includes a unique bridge marker to avoid confusing
+a reused Windows job ID with an unrelated job. Cancellation requests deletion
+through the Windows spooler and checks for cancellation between rendering
+bands; a native call already in progress may take time to return.
+
+Job state reflects Windows queue observations, **not verified paper output**.
+Windows `JOB_STATUS_COMPLETE` is reported with `queued-in-device`; if Windows
+purges a job before its final state can be observed, its final disposition is
+reported as IPP `unknown`, not assumed printed. Finished history expires after
+the configured retention period and is pruned on access and startup. Active
+jobs are never evicted to make room; a full metadata budget returns IPP
+`server-error-busy`.
+
+The behavioral tests exercise real HTTP requests, independent IPP decoding,
+real SQLite persistence, and stateful substitutes for documented Windows
+interfaces. They do not replace physical-device testing or the complete
+[PWG IPP Everywhere self-certification tests](https://www.pwg.org/ipp/everywhere.html).
 
 > [!TIP]
 > **v1.4.3 Release Highlights:**
 > - **Fixed Apple Raster (URF) Page Header Offsets (Issue #11):** Corrected `convert_urf_to_pdf()` to read `width`, `height`, and `dpi` at the spec-compliant CUPS/Apple URF offsets (`12`, `16`, `20`) instead of `16`, `20`, `8`, resolving `MemoryError` decoding failures on HarmonyOS 7 and other `image/urf` clients.
-> - **Hardened URF Decoding:** Added support for URF `page_count`, DeviceGray (`cs=4`) and CMYK (`cs=6`) color spaces, and a 256 MiB per-page allocation safety guard.
+> - **Hardened URF Decoding:** Added support for URF `page_count`, DeviceGray (`cs=4`) and CMYK (`cs=6`) color spaces. The current build uses the configurable per-job decoded-pixel budget described below.
 
 > [!NOTE]
 > **Previous v1.4.2 Highlights:**
 > - **Smart Default Printer Resolution (Issue #7):** Detects the logged-in user's default printer from `HKEY_USERS` even when running as the `SYSTEM` Windows Service, validates printers against `EnumPrinters` so deleted printers are never selected, automatically prefers physical printers over virtual printers (`Microsoft Print to PDF`), and adds an optional `"printer_name"` override in `config.json`.
-> - **Automatic Windows Firewall Rules in Installer (Issue #8):** The setup wizard now includes a built-in option to automatically configure inbound Windows Firewall rules for IPP (`TCP 631`) and mDNS (`UDP 5353`) on installation and remove them on uninstallation.
+> - **Automatic Windows Firewall Rules in Installer (Issue #8):** The setup wizard includes an option to configure inbound Windows Firewall rules for IPP (`TCP 631`) and mDNS (`UDP 5353`), restricted to the local subnet, and removes them on uninstallation.
 > - **Banded GDI Rendering, 4-Pixel Stride Alignment & Raster Fixes (Issue #9):** Eliminates ~90 MB/page monolithic GDI `StretchDIBits` allocations by capping default rasterization at `300` DPI (`max_render_dpi` in `config.json`), aligning bitmap widths to 4-pixel boundaries to prevent 24-bit scanline shearing, drawing pages in 256-row horizontal bands, and fixing Apple URF / PWG Raster PackBits decoding.
-> - **Full macOS/CUPS Media Collection & Landscape Conformance (Issue #10):** Advertises `media-col-default`, `media-col-ready`, `media-size-supported`, `media-col-database`, `orientation-requested-supported`, and complete `operations-supported` so macOS exposes `A4` and all supported paper sizes natively and prints Landscape jobs accurately.
+> - **Media collections and landscape handling:** Exposes media-size collections and orientation settings for compatible clients. Current capability responses use driver-reported forms and do not claim sensed paper readiness or complete macOS/CUPS conformance.
 
 ## Configuration (Optional)
 
@@ -54,7 +94,9 @@ AirPrint Bridge automatically detects your network interface, default physical p
     "max_raster_bytes": 134217728,
     "socket_timeout_seconds": 30,
     "log_max_bytes": 5242880,
-    "log_backup_count": 3
+    "log_backup_count": 3,
+    "max_tracked_jobs": 1024,
+    "finished_retention_minutes": 10
 }
 ```
 
@@ -66,10 +108,12 @@ AirPrint Bridge automatically detects your network interface, default physical p
 | `auto_rotate_to_fit` | `false` | When `true`, automatically rotates landscape PDF pages 90° clockwise to fit portrait paper (and vice-versa). Eliminates manual rotation on iOS which lacks an orientation dialog. |
 | `max_request_bytes` | `67108864` | Maximum HTTP upload or direct raster input size in bytes (64 MiB). |
 | `max_request_workers` | `4` | Maximum simultaneous HTTP connections, including idle keep-alive connections and printing workers. |
-| `max_raster_bytes` | `134217728` | Maximum aggregate decoded URF/PWG pixel bytes per job (128 MiB); also bounds each rendered PDF page, including RGB stride padding. PDF pages are released after drawing. |
+| `max_raster_bytes` | `134217728` | Maximum aggregate decoded URF/PWG pixel bytes per job (128 MiB); also bounds decoded JPEG/PNG RGB pixels and each rendered PDF page, including RGB stride padding. PDF pages are released after drawing. |
 | `socket_timeout_seconds` | `30` | Positive, finite socket inactivity timeout in seconds; not an overall job deadline. |
 | `log_max_bytes` | `5242880` | Rotate the DEBUG log at approximately 5 MiB. A single record can exceed this size. |
 | `log_backup_count` | `3` | Maximum rotated backups, in addition to the active log. |
+| `max_tracked_jobs` | `1024` | Maximum retained bridge job records, including active and finished jobs. Reject new submissions explicitly when full. |
+| `finished_retention_minutes` | `10` | Finished metadata history lifetime in minutes, measured from the bridge's observation of the final or unavailable Windows state. |
 
 Resource byte counts and worker/backup counts must be positive integers. Invalid
 resource policies fail startup explicitly. Uploads above their budget receive
@@ -86,7 +130,7 @@ partial files and native image buffers are reclaimed on both success and failure
 
 > [!NOTE]
 > Print-layout settings and the PDF-page raster budget are read on the next print
-> job. Restart the service after changing HTTP, raster-input, or logging budgets.
+> job. Restart the service after changing HTTP, raster-input, job-history, or logging budgets.
 
 > [!IMPORTANT]
 > **Hardware Testing Disclaimer:** The features for **Reverse Page Order** (Issue #4) and **Auto-Rotate Landscape Pages** (Issue #5) were implemented in response to community requests. Because the maintainer does not possess every specific printer hardware setup (e.g., vintage face-up printers such as the Canon BJC-85), these options are provided as experimental features based on protocol and raster specifications. Community testing reports and feedback across different printer models are welcome!
@@ -94,7 +138,7 @@ partial files and native image buffers are reclaimed on both success and failure
 ## Android Configuration (Important)
 
 > [!IMPORTANT]
-> **Android Testing Disclaimer:** The author does not own an Android device, so Android printing has not been tested firsthand. This project has been tested only on iPhone, where it works fine. Android support is implemented in accordance with standard IPP Everywhere and Mopria specifications. Feedback and test results from Android users are warmly welcomed!
+> **Android Testing Disclaimer:** Android interoperability has not been verified for this build. The upstream project reports iPhone testing, not a complete Android/Mopria conformance run. Enabling a print service does not guarantee that its protocol requirements are satisfied.
 
 Unlike iOS (where AirPrint is always enabled by default in the sharing sheet), **Android often has its built-in print service disabled by default** depending on the device manufacturer (e.g., Samsung, Xiaomi, OnePlus, Motorola).
 
@@ -103,7 +147,7 @@ To make your Windows printer discoverable on Android:
 1. Open **Settings** on your Android device.
 2. Navigate to **Connected devices → Connection preferences → Printing** *(or search for **"Printing"** in the Settings search bar)*.
 3. Tap **Default Print Service** and toggle the switch to **ON**.
-4. Now, open any photo, document, or webpage, tap **Share → Print** (or menu **Print**), and your Windows printer (`<Printer Name> (<PC-Hostname>)`) will appear in the printer selection dropdown.
+4. Open a photo, document, or webpage and select **Share → Print** (or menu **Print**). If the print service is compatible and discovery is reachable, the advertised Windows printer may appear.
 
 > [!NOTE]
 > - **Alternative Print Service:** If your device manufacturer removed the Default Print Service, install the official [Mopria Print Service](https://play.google.com/store/apps/details?id=org.mopria.clara) app from Google Play.
@@ -349,7 +393,7 @@ The old root-level diagnostic wrappers have been removed.
 ## How It Works (Technical Architecture)
 
 1. **mDNS Registration:** Uses a dual-instance `zeroconf` approach to simultaneously register the primary IPP service and the Apple-specific `_universal` subtype pointing to the same instance name in the local domain.
-2. **IPP Binary Protocol:** The server implements a minimal IPP 1.1 / 2.0 binary protocol parser, handling `Print-Job`, `Validate-Job`, and `Get-Printer-Attributes` operations. It responds with mandatory and extended attributes required by modern iOS releases.
+2. **IPP Binary Protocol:** Validates IPP 1.1 / 2.0 requests and implements the six operations listed under [implemented protocol scope](#implemented-protocol-scope), with driver-derived capability responses and persistent, bounded job metadata.
 3. **Print Spooling:** When a document is received, it is dumped to a temporary file. `win32ui` and `win32print` are used in combination with `pymupdf` to draw the document natively into the printer's device context, bypassing the problematic shell-based PDF printing methods.
 
 `airprint_bridge.py` remains the compatibility and service entry point. The

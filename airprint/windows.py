@@ -11,7 +11,7 @@ import win32gui
 import win32print
 
 from .ipp import IPP_MEDIA_SIZES
-from .jobs import JobOptions
+from .jobs import JobCancelled, JobOptions, JobProgress
 from .printers import (
     _STANDARD_FORM_NAMES,
     _get_printer_devmode,
@@ -46,10 +46,11 @@ def _supported_form(printer: str, media: tuple[float, float]) -> int | None:
     try:
         identifiers = win32print.DeviceCapabilities(printer, "", win32con.DC_PAPERS)
         sizes = win32print.DeviceCapabilities(printer, "", win32con.DC_PAPERSIZE)
-        for identifier, size in zip(identifiers, sizes):
-            if _paper_sizes_match(media, (size["x"] / 10.0, size["y"] / 10.0)):
-                logger.info("Using printer form %d", identifier)
-                return identifier
+        for tolerance in (0.1, 3.0):
+            for identifier, size in zip(identifiers, sizes):
+                if _paper_sizes_match(media, (size["x"] / 10.0, size["y"] / 10.0), tolerance_mm=tolerance):
+                    logger.info("Using printer form %d", identifier)
+                    return identifier
     except Exception:
         logger.debug("Driver form lookup failed; trying standard forms", exc_info=True)
     return None
@@ -91,6 +92,9 @@ def _apply_devmode(
 ) -> None:
     devmode.Copies = 1
     devmode.Fields |= win32con.DM_COPIES
+    if options.sides == "one-sided":
+        devmode.Duplex = win32con.DMDUP_SIMPLEX
+        devmode.Fields |= win32con.DM_DUPLEX
     color = _desired_color(printer, options.color_mode)
     if color is not None:
         devmode.Color = color
@@ -139,7 +143,7 @@ def _configured_dc(printer: str, devmode):
     except Exception:
         if handle:
             win32gui.DeleteDC(handle)
-        logger.exception("Custom printer DC failed; trying driver defaults")
+        logger.exception("Custom printer DC failed")
         return None
 
 
@@ -156,9 +160,11 @@ def _default_dc(printer: str):
 
 
 @contextmanager
-def _printer_dc(printer: str, devmode):
+def _printer_dc(printer: str, devmode, *, require_settings: bool = False):
     device = _configured_dc(printer, devmode) if devmode is not None else None
     if device is None:
+        if require_settings:
+            raise OSError("The driver could not apply the requested IPP print settings")
         device = _default_dc(printer)
     try:
         yield device
@@ -175,9 +181,9 @@ def _abort_document(device) -> None:
 
 @contextmanager
 def _document_job(device, title: str):
-    device.StartDoc(title)
+    identifier = win32print.StartDoc(device.GetSafeHdc(), (title, None, None, 0))
     try:
-        yield
+        yield identifier
         device.EndDoc()
     except Exception:
         _abort_document(device)
@@ -192,16 +198,29 @@ def _printer_geometry(device) -> tuple[tuple[int, int], tuple[int, int]]:
     return dpi, area
 
 
+def _check_cancelled(progress: JobProgress | None) -> None:
+    if progress:
+        progress.check()
+
+
 def _print_page(
-    page: pymupdf.Page, device, dpi: tuple[int, int], area: tuple[int, int], settings: RenderSettings, monochrome: bool
+    page: pymupdf.Page,
+    device,
+    dpi: tuple[int, int],
+    area: tuple[int, int],
+    settings: RenderSettings,
+    monochrome: bool,
+    progress: JobProgress | None,
 ) -> None:
     from PIL import ImageWin
 
+    _check_cancelled(progress)
     device.StartPage()
     image, rectangle = render_page(page, dpi, area, settings.max_dpi, monochrome, max_bytes=settings.max_raster_bytes)
     with closing(image):
         for band, destination in page_bands(image, rectangle):
             with closing(band):
+                _check_cancelled(progress)
                 ImageWin.Dib(band).draw(device.GetHandleOutput(), destination)
     device.EndPage()
 
@@ -217,11 +236,12 @@ def _print_copies(
     area: tuple[int, int],
     settings: RenderSettings,
     options: JobOptions,
+    progress: JobProgress | None,
 ) -> None:
     monochrome = options.color_mode in _MONOCHROME_MODES
     for _ in range(options.copies):
         for index in _page_order(len(document), settings.reverse_page_order):
-            _print_page(document[index], device, dpi, area, settings, monochrome)
+            _print_page(document[index], device, dpi, area, settings, monochrome, progress)
 
 
 def _document_title(path: str, job_name: str | None) -> str:
@@ -229,12 +249,44 @@ def _document_title(path: str, job_name: str | None) -> str:
 
 
 def _queue_document(
-    document: pymupdf.Document, device, settings: RenderSettings, options: JobOptions, landscape: bool, path: str
-) -> None:
+    document: pymupdf.Document,
+    device,
+    settings: RenderSettings,
+    options: JobOptions,
+    landscape: bool,
+    path: str,
+    progress: JobProgress | None,
+) -> int:
     dpi, area = _printer_geometry(device)
     prepare_pages(document, area, options.orientation_requested, settings.auto_rotate_to_fit, landscape)
-    with _document_job(device, _document_title(path, options.job_name)):
-        _print_copies(document, device, dpi, area, settings, options)
+    try:
+        _check_cancelled(progress)
+        with _document_job(device, _document_title(path, options.job_name)) as identifier:
+            if progress:
+                progress.started(identifier)
+                progress.check()
+            _print_copies(document, device, dpi, area, settings, options, progress)
+            _check_cancelled(progress)
+    except Exception:
+        _check_cancelled(progress)
+        raise
+    return identifier
+
+
+def _spool_options(
+    media_size_mm: tuple[float, float] | None,
+    copies: int,
+    color_mode: str | None,
+    orientation_requested: int | None,
+    job_name: str | None,
+    sides: str | None,
+) -> JobOptions:
+    normalized_color = color_mode.strip().lower() if color_mode else None
+    if sides not in (None, "one-sided"):
+        raise ValueError("Only one-sided printing can be explicitly selected")
+    return JobOptions(
+        media_size_mm, max(1, min(99, int(copies))), normalized_color, orientation_requested, job_name, sides
+    )
 
 
 def spool_to_printer(
@@ -245,10 +297,11 @@ def spool_to_printer(
     color_mode: str | None = None,
     orientation_requested: int | None = None,
     job_name: str | None = None,
-) -> None:
+    progress: JobProgress | None = None,
+    sides: str | None = None,
+) -> int:
     """Rasterize and queue a collated document, releasing all acquired Windows resources."""
-    normalized_color = color_mode.strip().lower() if color_mode else None
-    options = JobOptions(media_size_mm, max(1, min(99, int(copies))), normalized_color, orientation_requested, job_name)
+    options = _spool_options(media_size_mm, copies, color_mode, orientation_requested, job_name, sides)
     try:
         settings = RenderSettings.from_config(load_config())
         with _com_apartment(), pymupdf.open(file_path) as document:
@@ -260,9 +313,13 @@ def spool_to_printer(
             )
             with printer_handle(printer_name) as handle:
                 devmode = _configure_devmode(handle, printer_name, media_size_mm, options, landscape)
-                with _printer_dc(printer_name, devmode) as device:
-                    _queue_document(document, device, settings, options, landscape, file_path)
+                with _printer_dc(printer_name, devmode, require_settings=sides is not None) as device:
+                    identifier = _queue_document(document, device, settings, options, landscape, file_path, progress)
         logger.info("Document successfully spooled to %s", printer_name)
+        return identifier
+    except JobCancelled:
+        logger.info("Printing cancelled for %s", file_path)
+        raise
     except Exception:
         logger.exception("Printing failed for %s", file_path)
         raise

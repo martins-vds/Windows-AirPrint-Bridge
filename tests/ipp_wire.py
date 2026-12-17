@@ -4,7 +4,7 @@ import io
 import struct
 from typing import TypeAlias
 
-Value: TypeAlias = int | bool | str | tuple[int, int] | dict[str, tuple[int, "Value"]]
+Value: TypeAlias = int | bool | str | None | tuple[int, int] | list["Value"] | dict[str, tuple[int, "Value"]]
 
 
 def _read(stream, size):
@@ -18,6 +18,9 @@ def _field(stream):
 
 
 def _value(stream, tag, raw):
+    if 0x10 <= tag < 0x20:
+        assert raw == b""
+        return None
     if tag in (0x21, 0x23):
         return struct.unpack("!i", raw)[0]
     if tag == 0x22:
@@ -28,6 +31,12 @@ def _value(stream, tag, raw):
     if tag == 0x34:
         assert raw == b""
         return _collection(stream)
+    if tag in (0x35, 0x36):
+        qualified = io.BytesIO(raw)
+        _field(qualified).decode("ascii")
+        text = _field(qualified).decode("utf-8")
+        assert qualified.read() == b""
+        return text
     return raw.decode("utf-8")
 
 
@@ -43,16 +52,24 @@ def _collection(stream):
             return members
         if tag == 0x4A:
             member = raw.decode("ascii")
+            assert member not in members
             continue
         assert member is not None
-        assert member not in members
-        members[member] = tag, _value(stream, tag, raw)
+        value = _value(stream, tag, raw)
+        if member in members:
+            previous_tag, previous = members[member]
+            assert previous_tag == tag
+            values: list[Value] = previous if isinstance(previous, list) else [previous]
+            values.append(value)
+            members[member] = tag, values
+        else:
+            members[member] = tag, value
 
 
-def response_groups(packet):
+def response_sequence(packet):
     stream = io.BytesIO(packet)
     header = struct.unpack("!BBHi", _read(stream, 8))
-    groups: dict[int, dict[str, tuple[int, list[Value]]]] = {}
+    groups: list[tuple[int, dict[str, tuple[int, list[Value]]]]] = []
     current: dict[str, tuple[int, list[Value]]] | None = None
     name = None
     while True:
@@ -61,7 +78,8 @@ def response_groups(packet):
             assert stream.read() == b"", "Unexpected bytes after IPP attributes"
             return header, groups
         if tag < 0x10:
-            current = groups.setdefault(tag, {})
+            current = {}
+            groups.append((tag, current))
             name = None
             continue
         assert current is not None, "IPP value without an attribute group"
@@ -74,3 +92,12 @@ def response_groups(packet):
         assert current[name][0] == tag
         raw = _field(stream)
         current[name][1].append(_value(stream, tag, raw))
+
+
+def response_groups(packet):
+    header, sequence = response_sequence(packet)
+    groups = {}
+    for tag, attributes in sequence:
+        assert tag not in groups, "Use response_sequence for repeated attribute groups"
+        groups[tag] = attributes
+    return header, groups
