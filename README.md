@@ -469,9 +469,21 @@ meaning and context). Genuine behavior changes are fixed or tested, not reviewed
 away. Untested,
 skipped, timed-out, suspicious, crashed, and incomplete runs fail rather than
 inflating the score. `python -m scripts.run_quality_gates` runs concurrency,
-CRAP, and mutation gates in order on Linux. GitHub Actions runs the same checks,
-with CRAP on Windows and Linux and
-mutation testing on Linux after CRAP passes.
+CRAP, and mutation gates in order on Linux. The **Python quality** workflow runs
+tests/CRAP on Windows and Linux, static analysis, concurrency, and protocol
+conformance on pushes and pull requests, without mutation testing.
+The separate [Python mutation workflow](.github/workflows/python-mutation.yml)
+runs the complete mutation gate nightly at **03:17 UTC** or manually through
+**Actions > Python mutation > Run workflow**:
+
+```bash
+gh workflow run python-mutation.yml --ref main
+```
+
+Mutation runs have a 180-minute job budget, run independently of routine CI,
+and are serialized per branch. The same 98% reviewed threshold, exact-diff
+review validation, and baseline test run still apply.
+
 Mutation subprocesses inherit an address-space ceiling of at most 1 GiB to
 contain runaway image-allocation mutants; the parent process is unchanged.
 Before and after each mutation run, including failed or interrupted runs, the

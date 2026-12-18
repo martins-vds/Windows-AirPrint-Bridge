@@ -178,7 +178,9 @@ CRAP, mutation, dependency auditing, CodeQL, and bounded concurrency exploration
 are independent engineering gates, not substitutes for certification.
 See the [README](../README.md#external-pwg-protocol-regression) for reproducible
 commands and the [quality workflow](../.github/workflows/python-quality.yml)
-for required CI jobs.
+for routine push/PR checks. The complete mutation gate runs out of band in the
+[mutation workflow](../.github/workflows/python-mutation.yml), nightly at
+03:17 UTC or by manual dispatch.
 
 ## v1.5.0 engineering verification
 
@@ -212,7 +214,8 @@ not verify physical printing or third-party certification.
 
 The initial remote mutation job was cancelled at its 60-minute job budget
 while still progressing at 7,325/10,661, without per-mutant timeouts or crashes.
-Its workflow budget is now 180 minutes; worker, memory, individual timeout,
+The standalone manual/nightly workflow has a 180-minute budget; mutation is no
+longer part of routine push/PR CI. Worker, memory, individual timeout,
 review-validation, and score limits are unchanged.
 
 ## References
