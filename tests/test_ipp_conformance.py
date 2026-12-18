@@ -491,10 +491,11 @@ def test_print_and_validate_share_fidelity_rules_and_report_unsupported_values(
             assert len(gdi.jobs[0].page_colors) == 1
 
 
-@pytest.mark.parametrize("version", [(1, 0), (2, 1), (3, 0)])
-def test_unsupported_protocol_versions_return_version_not_supported(endpoint, version):
+@pytest.mark.parametrize("version", [(1, 0), (2, 1), (3, 0), (128, 200)])
+def test_unsupported_protocol_versions_return_version_not_supported(endpoint, version, caplog):
     header, _ = response_groups(_post(endpoint, packet(10, version=version)))
     assert header == (2, 0, 0x0503, 73)
+    assert any(f"IPP {version[0]}.{version[1]} " in message for message in caplog.messages)
 
 
 @pytest.mark.parametrize("identifier", [0, -1])

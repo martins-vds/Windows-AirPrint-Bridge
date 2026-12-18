@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 from .device import PrinterProfile
 from .ipp import _encode_attribute, _encode_date_time, _encode_integer_attribute, _encode_text_attribute
+from .network import uri_authority
 from .settings import IPP_PORT, load_config
 from .tracking import JobRegistry
 
@@ -51,7 +52,7 @@ def descriptions(host: str, port: int = IPP_PORT) -> bytes:
             _geo(config),
             _encode_text_attribute(0x41, "printer-organization", _text(config, "printer_organization")),
             _encode_text_attribute(0x41, "printer-organizational-unit", _text(config, "printer_organizational_unit")),
-            _encode_text_attribute(0x45, "printer-icons", f"http://{host}:{port}/icon.png"),
+            _encode_text_attribute(0x45, "printer-icons", f"http://{uri_authority(host, port)}/icon.png"),
             _encode_text_attribute(0x44, "printer-get-attributes-supported", "document-format"),
         )
     )

@@ -74,6 +74,63 @@ class Client:
         return _post(self.address, raw)
 
 
+def test_a_client_queries_format_specific_constraints_before_validating_a_combined_template(running_bridge):
+    with running_bridge() as address:
+        client = Client(address)
+        assert "document-format" in client.values("printer-get-attributes-supported", 0x44)
+        selection = (
+            "preferred-attributes"
+            if client.values("preferred-attributes-supported", 0x22)[0]
+            else "requested-attributes"
+        )
+        header, groups = response_groups(
+            client.send(
+                11,
+                operation_attributes=(
+                    ("document-format", "application/pdf", 0x49),
+                    (selection, "job-constraints-supported", 0x44),
+                    ("", "job-resolvers-supported", 0x44),
+                ),
+            )
+        )
+        assert header[2] == 0
+        assert groups[4] == {
+            "job-constraints-supported": (0x13, [None]),
+            "job-resolvers-supported": (0x13, [None]),
+        }
+        header, _ = response_groups(
+            client.send(
+                4,
+                operation_attributes=(("ipp-attribute-fidelity", True, 0x22),),
+                job_attributes=(
+                    ("copies", 2, 0x21),
+                    ("print-color-mode", "monochrome", 0x44),
+                    ("orientation-requested", 4, 0x23),
+                    ("sides", "one-sided", 0x44),
+                ),
+            )
+        )
+        assert header[2] == 0
+
+
+def test_a_client_uses_advertised_cancel_my_jobs_without_canceling_another_users_job(running_bridge):
+    with running_bridge() as address:
+        client = Client(address)
+        jobs = {}
+        for owner in ("alice", "bob"):
+            header, created = response_groups(
+                client.send(5, operation_attributes=(("requesting-user-name", owner, 0x42),))
+            )
+            assert header[2] == 0
+            jobs[owner] = created[2]["job-uri"][1][0]
+        header, _ = response_groups(client.send(0x39, operation_attributes=(("requesting-user-name", "alice", 0x42),)))
+        assert header[2] == 0
+        for owner, state in (("alice", 7), ("bob", 4)):
+            header, response = response_groups(client.send(9, job_uri=jobs[owner]))
+            assert header[2] == 0
+            assert response[2]["job-state"] == (0x23, [state])
+
+
 @pytest.mark.parametrize("version", [(1, 1), (2, 0)])
 def test_a_client_negotiates_encoding_and_manages_the_job_using_its_returned_uri(
     running_bridge, print_device, tmp_path, version
@@ -156,15 +213,32 @@ def test_a_client_negotiates_encoding_and_manages_the_job_using_its_returned_uri
 
 
 @pytest.mark.parametrize("finalization", ["last-document", "close-job"])
+@pytest.mark.parametrize("override_document", [1, 2])
 def test_a_client_stages_and_closes_a_document_using_the_advertised_operations(
-    running_bridge, print_device, tmp_path, finalization
+    running_bridge, print_device, tmp_path, finalization, override_document
 ):
     _, gdi, _, _ = print_device
     document = Path(make_pdf(tmp_path / "staged-client.pdf")).read_bytes()
     with running_bridge() as address:
         client = Client(address)
         assert "ipp-everywhere-server" in client.values("ipp-features-supported", 0x44)
-        header, created = response_groups(client.send(5, operation_attributes=(("job-name", "Held invoice", 0x42),)))
+        header, created = response_groups(
+            client.send(
+                5,
+                operation_attributes=(("job-name", "Held invoice", 0x42),),
+                job_attributes=(
+                    ("print-color-mode", "monochrome", 0x44),
+                    ("overrides", b"", 0x34),
+                    ("", "pages", 0x4A),
+                    ("", struct.pack("!ii", 1, 1), 0x33),
+                    ("", "document-numbers", 0x4A),
+                    ("", struct.pack("!ii", override_document, override_document), 0x33),
+                    ("", "print-color-mode", 0x4A),
+                    ("", "color", 0x44),
+                    ("", b"", 0x37),
+                ),
+            )
+        )
         assert header[2] == 0 and not gdi.jobs
         pending = created[2]
         assert pending["job-state"] == (0x23, [4])
@@ -189,6 +263,8 @@ def test_a_client_stages_and_closes_a_document_using_the_advertised_operations(
             header, _ = response_groups(client.send(0x3B, job_uri=job_uri))
             assert header[2] == 0
         assert len(gdi.jobs) == 1 and gdi.jobs[0].sheets == 1
+        red, green, blue = gdi.jobs[0].page_colors[0]
+        assert (red > green == blue) if override_document == 1 else (red == green == blue)
         header, retained = response_groups(client.send(9, job_uri=job_uri))
         assert header[2] == 0
         assert retained[2]["job-name"] == (0x42, ["Held invoice"])

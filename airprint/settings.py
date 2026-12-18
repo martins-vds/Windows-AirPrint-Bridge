@@ -12,7 +12,7 @@ from typing import Any
 
 from .limits import ResourceLimits
 
-VERSION: str = "1.4.3"
+VERSION: str = "1.5.0"
 IPP_PORT: int = 631
 IPP_SERVICE_TYPE: str = "_ipp._tcp.local."
 
@@ -134,6 +134,8 @@ _CONFIG_DEFAULTS: dict[str, Any] = {
     "printer_organization": "",
     "printer_organizational_unit": "",
     "printer_geo_location": "",
+    "printer_media_ready": None,
+    "printer_identification": None,
     "pages_per_minute": None,
     "pages_per_minute_color": None,
 }

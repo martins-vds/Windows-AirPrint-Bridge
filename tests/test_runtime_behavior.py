@@ -1,6 +1,9 @@
 """Lifecycle outcomes through console, service, and direct bridge entry points."""
 
+import http.client
 import importlib
+import ipaddress
+import json
 import runpy
 import signal
 import socket
@@ -67,7 +70,8 @@ def test_bridge_starts_and_stops_server_and_both_advertisements(platform_runtime
             "_universal._sub._ipps._tcp.local.",
             "_print._sub._ipps._tcp.local.",
         }
-        assert all(info.parsed_addresses() == [server.handler.host_ip] for info in discovery.services)
+        assert all(info.parsed_addresses() == ["192.0.2.10"] for info in discovery.services)
+        assert all(info.server == server.handler.host_ip + "." for info in discovery.services)
         assert all(
             info.port == server.address[1] and info.properties[b"product"] == b"(Canon)" for info in discovery.services
         )
@@ -81,8 +85,25 @@ def test_bridge_starts_and_stops_server_and_both_advertisements(platform_runtime
     assert any("shut" in message and "clean" in message for message in messages)
 
 
-def test_runtime_publishes_endpoints_that_answer_verified_ipps_and_plain_ipp(print_device, monkeypatch):
+@pytest.mark.parametrize("computer_name", ["Workstation", "caf\u00e9-pwg", "a" * 50 + "\u00e9.example"])
+def test_runtime_publishes_endpoints_that_answer_verified_ipps_and_plain_ipp(print_device, monkeypatch, computer_name):
     _, _, _, config = print_device
+    monkeypatch.setattr(socket, "gethostname", lambda: computer_name)
+    notification = config.with_suffix(".notification")
+    notifier = config.with_suffix(".notifier.py")
+    notifier.write_text(
+        "import os, sys\nfrom pathlib import Path\n"
+        "Path(sys.argv[1]).write_text(os.environ['AIRPRINT_IDENTIFY_MESSAGE'] + '\\n' + "
+        "os.environ['AIRPRINT_IDENTIFY_ACTIONS'], encoding='utf-8')\n"
+    )
+    configuration = json.loads(config.read_text())
+    configuration["printer_identification"] = {
+        "command": [sys.executable, str(notifier), str(notification)],
+        "actions": ["display", "flash", "sound", "speak"],
+    }
+    config.write_text(json.dumps(configuration))
+    addresses = ("127.0.0.1", "127.0.0.2")
+    runtime.server_context({}, addresses[0])
     discovery = Discovery()
     stop = threading.Event()
     with socket.socket() as reservation:
@@ -91,22 +112,27 @@ def test_runtime_publishes_endpoints_that_answer_verified_ipps_and_plain_ipp(pri
     listener = runtime.ThreadedIPPServer
 
     def loopback_listener(address, handler, **options):
-        return listener(("127.0.0.1", address[1]), handler, **options)
+        host = ipaddress.ip_address(address[0])
+        return listener(("::1" if host.version == 6 else "127.0.0.1", address[1]), handler, **options)
 
     monkeypatch.setattr(runtime, "ThreadedIPPServer", loopback_listener)
     monkeypatch.setattr(runtime, "IPP_PORT", port)
     monkeypatch.setattr(runtime, "get_local_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(runtime, "interface_addresses", lambda host: addresses)
     monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
     running = start_call(runtime.main, stop)
     try:
         assert discovery.ready.wait(3)
         trusted = ssl.create_default_context(cafile=str(config.with_name("airprint-tls") / "certificate.pem"))
+        trusted.minimum_version = ssl.TLSVersion.TLSv1_2
         header, attributes = secure_post(("127.0.0.1", port), trusted, packet(11))
         assert header[2] == 0
+        name = next(iter(discovery.services)).server.rstrip(".")
         assert set(attributes[4]["printer-uri-supported"][1]) == {
-            f"ipp://127.0.0.1:{port}/ipp/print",
-            f"ipps://127.0.0.1:{port}/ipp/print",
+            f"ipp://{name}:{port}/ipp/print",
+            f"ipps://{name}:{port}/ipp/print",
         }
+        assert all(uri.isascii() for uri in attributes[4]["printer-uri-supported"][1])
         assert response_groups(_post(("127.0.0.1", port), packet(11)))[0][2] == 0
         services = {info.type: info for info in discovery.services}
         assert set(services) == {
@@ -117,16 +143,105 @@ def test_runtime_publishes_endpoints_that_answer_verified_ipps_and_plain_ipp(pri
             "_universal._sub._ipps._tcp.local.",
             "_print._sub._ipps._tcp.local.",
         }
-        for kind, info in services.items():
-            assert info.port == port and info.parsed_addresses() == ["127.0.0.1"]
+        for info in services.values():
+            assert info.port == port and info.parsed_addresses() == list(addresses)
             assert info.properties[b"TLS"] == b"1.2"
-            scheme = "https" if "_ipps." in kind else "http"
-            assert info.properties[b"adminurl"] == f"{scheme}://127.0.0.1:{port}/".encode()
+            expected = f"https://{name}:{port}/"
+            assert info.properties[b"adminurl"] == expected.encode()
+            assert attributes[4]["printer-more-info"][1] == [expected]
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as raw:
+            with trusted.wrap_socket(raw, server_hostname=addresses[1]) as connection:
+                connection.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                assert connection.recv(4096).startswith(b"HTTP/1.1 200")
+        message = "Find this printer"
+        assert (
+            secure_post(("127.0.0.1", port), trusted, packet(0x3C, operation_attributes=(("message", message, 0x41),)))[
+                0
+            ][2]
+            == 0
+        )
+        assert notification.read_text(encoding="utf-8") == message + "\ndisplay,flash,sound,speak"
     finally:
         stop.set()
         running.result(timeout=3)
     assert not discovery.services
     assert all(connection.closed for connection in discovery.connections)
+
+
+@pytest.mark.parametrize("addresses", [("::1",), ("127.0.0.1", "::1")], ids=["ipv6-only", "separate-families"])
+def test_runtime_serves_every_advertised_family_without_dual_stack_socket_support(print_device, monkeypatch, addresses):
+    _, _, _, config = print_device
+    discovery = Discovery()
+    stop = threading.Event()
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("::1", 0))
+        port = reservation.getsockname()[1]
+    listener = runtime.ThreadedIPPServer
+
+    def loopback_listener(address, handler, **options):
+        host = ipaddress.ip_address(address[0])
+        return listener(("::1" if host.version == 6 else "127.0.0.1", address[1]), handler, **options)
+
+    monkeypatch.setattr(runtime, "ThreadedIPPServer", loopback_listener)
+    monkeypatch.setattr(runtime, "IPP_PORT", port)
+    monkeypatch.setattr(runtime, "get_local_ip", lambda: addresses[0])
+    monkeypatch.setattr(runtime, "interface_addresses", lambda host: addresses)
+    monkeypatch.setattr(socket, "has_dualstack_ipv6", lambda: False)
+    monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
+    running = start_call(runtime.main, stop)
+    try:
+        assert discovery.ready.wait(3)
+        trusted = ssl.create_default_context(cafile=str(config.with_name("airprint-tls") / "certificate.pem"))
+        for host in addresses:
+            header, attributes = secure_post((host, port), trusted, packet(11))
+            assert header[2] == 0
+            assert attributes[4]["printer-more-info"][1][0].startswith("https://")
+        assert all(set(info.parsed_addresses()) == set(addresses) for info in discovery.services)
+    finally:
+        stop.set()
+        running.result(timeout=3)
+
+
+def test_runtime_limits_concurrent_requests_across_both_address_families(print_device, monkeypatch):
+    _, _, _, config = print_device
+    config.write_text(json.dumps({"max_request_workers": 1}))
+    discovery = Discovery()
+    stop = threading.Event()
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("::1", 0))
+        port = reservation.getsockname()[1]
+    listener = runtime.ThreadedIPPServer
+
+    def loopback_listener(address, handler, **options):
+        host = ipaddress.ip_address(address[0])
+        return listener(("::1" if host.version == 6 else "127.0.0.1", address[1]), handler, **options)
+
+    monkeypatch.setattr(runtime, "ThreadedIPPServer", loopback_listener)
+    monkeypatch.setattr(runtime, "IPP_PORT", port)
+    monkeypatch.setattr(runtime, "get_local_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(runtime, "interface_addresses", lambda host: ("127.0.0.1", "::1"))
+    monkeypatch.setattr(socket, "has_dualstack_ipv6", lambda: False)
+    monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
+    running = start_call(runtime.main, stop)
+    try:
+        assert discovery.ready.wait(3)
+        with socket.create_connection(("::1", port), timeout=3) as first:
+            first.sendall(
+                b"POST /ipp/print HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n"
+            )
+            assert first.recv(4096).startswith(b"HTTP/1.1 100 Continue")
+            second = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            try:
+                second.request("OPTIONS", "/")
+                response = second.getresponse()
+                assert response.status == 503
+                assert response.read() == b""
+            finally:
+                second.close()
+                first.shutdown(socket.SHUT_RDWR)
+    finally:
+        stop.set()
+        running.result(timeout=3)
 
 
 def test_bind_failure_leaves_no_live_discovery_or_server(platform_runtime):

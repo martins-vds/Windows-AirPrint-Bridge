@@ -14,7 +14,9 @@ class OfflineSocket(socket.socket):
         if self.fileno() == -1:
             return super().connect(address)
         if self.type == socket.SOCK_DGRAM:
-            packed = socket.inet_pton(socket.AF_INET, address[0])
+            packed = socket.inet_pton(self.family, address[0])
+            if self.family == socket.AF_INET6:
+                raise OSError(errno.ENETUNREACH, "The offline routed LAN has no IPv6 route")
             port = operator.index(address[1])
             if not 0 <= port <= 65535:
                 raise OverflowError("connect(): port must be 0-65535")

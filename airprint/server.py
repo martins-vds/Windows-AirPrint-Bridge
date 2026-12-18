@@ -46,15 +46,12 @@ class ThreadedIPPServer(ThreadingMixIn, HTTPServer):
         limits: ResourceLimits | None = None,
         jobs: JobRegistry | None = None,
         tls_context: ssl.SSLContext | None = None,
+        worker_slots: threading.BoundedSemaphore | None = None,
     ):
         self.started_at = int(time.time())
-        self.limits = limits or ResourceLimits()
+        self.address_family = socket.AF_INET6 if ":" in server_address[0] else socket.AF_INET
         self.tls_context = tls_context
-        self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(self.limits.max_request_workers)
-        self._requests: dict[socket.socket, socket.socket] = {}
-        self._printing: set[socket.socket] = set()
-        self._closing = False
+        self._configure_workers(limits, worker_slots)
         self._cleanup = ExitStack()
         try:
             if jobs is None:
@@ -66,6 +63,21 @@ class ThreadedIPPServer(ThreadingMixIn, HTTPServer):
         except BaseException:
             self._cleanup.close()
             raise
+
+    def _configure_workers(
+        self, limits: ResourceLimits | None, worker_slots: threading.BoundedSemaphore | None
+    ) -> None:
+        self.limits = limits or ResourceLimits()
+        self._lock = threading.Lock()
+        self._slots = worker_slots or threading.BoundedSemaphore(self.limits.max_request_workers)
+        self._requests: dict[socket.socket, socket.socket] = {}
+        self._printing: set[socket.socket] = set()
+        self._closing = False
+
+    def server_bind(self) -> None:
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, int(not socket.has_dualstack_ipv6()))
+        super().server_bind()
 
     @property
     def stopping(self) -> bool:

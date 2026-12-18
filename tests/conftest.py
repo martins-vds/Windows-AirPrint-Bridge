@@ -3,6 +3,7 @@
 import socket
 import winreg
 
+import ifaddr
 import pytest
 import pywintypes
 import win32con
@@ -23,6 +24,14 @@ def offline_network(monkeypatch):
     discovery = Discovery()
     monkeypatch.setattr(socket, "socket", OfflineSocket)
     monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
+    monkeypatch.setattr(
+        ifaddr,
+        "get_adapters",
+        lambda: [
+            ifaddr.Adapter("lan", "Offline LAN", [ifaddr.IP("192.0.2.10", 24, "Offline LAN")], 2),
+            ifaddr.Adapter("loopback", "Loopback", [ifaddr.IP("127.0.0.1", 8, "Loopback")], 1),
+        ],
+    )
     yield
     assert not discovery.services
 

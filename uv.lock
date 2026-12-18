@@ -1422,10 +1422,11 @@ wheels = [
 
 [[package]]
 name = "windows-airprint-bridge"
-version = "1.4.3"
+version = "1.5.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "ifaddr" },
     { name = "pillow" },
     { name = "pymupdf" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
@@ -1461,6 +1462,7 @@ static = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "ifaddr", specifier = ">=0.2.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "pymupdf", specifier = ">=1.24.0,<2" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },

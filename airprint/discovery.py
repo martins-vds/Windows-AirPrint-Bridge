@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 from collections.abc import Callable
 from typing import Protocol
@@ -10,9 +11,9 @@ import zeroconf
 from zeroconf import ServiceInfo
 
 from .capabilities import printer_uuid, urf_capabilities
+from .network import administration_url, mdns_hostname
 from .network import dns_label as _dns_label
 from .network import get_local_ip as get_local_ip
-from .network import mdns_hostname
 from .printers import is_color_printer
 from .settings import IPP_PORT, IPP_SERVICE_TYPE, logger
 
@@ -52,11 +53,13 @@ class MDNSAdvertiser:
         zeroconf_factory: Callable[..., _Connection] | None = None,
         secure: bool = False,
         tls_enabled: bool = False,
+        addresses: tuple[str, ...] = (),
     ) -> None:
         self._factory = zeroconf_factory or zeroconf.Zeroconf
         self._registrations: list[tuple[_Connection, ServiceInfo]] = []
         self._printer_name = printer_name
         self._host_ip = host_ip
+        self._addresses = tuple(dict.fromkeys((host_ip, *addresses)))
         self._port = port
         self._secure = secure
         self._tls_enabled = tls_enabled or secure
@@ -74,7 +77,7 @@ class MDNSAdvertiser:
             "pdl": "application/pdf,image/urf,image/jpeg,image/png,image/pwg-raster",
             "Color": "T" if color else "F",
             "Duplex": "F",
-            "adminurl": f"{'https' if self._secure else 'http'}://{self._host_ip}:{self._port}/",
+            "adminurl": administration_url(mdns_hostname(hostname), self._port, self._tls_enabled),
             "priority": "50",
             "URF": ",".join(urf_capabilities(color)),
             "UUID": printer_uuid(self._printer_name, hostname),
@@ -87,14 +90,14 @@ class MDNSAdvertiser:
         return ServiceInfo(
             type_=service_type,
             name=f"{instance}.{self._service_type}",
-            addresses=[socket.inet_aton(self._host_ip)],
+            addresses=[ipaddress.ip_address(address.partition("%")[0]).packed for address in self._addresses],
             port=self._port,
             properties=properties,
             server=mdns_hostname(hostname) + ".",
         )
 
     def _register(self, info: ServiceInfo) -> None:
-        connection = self._factory(interfaces=[self._host_ip])
+        connection = self._factory(interfaces=list(self._addresses))
         try:
             connection.register_service(info, strict=False)
         except Exception:

@@ -4,16 +4,16 @@
 [![Python 3.13–3.14](https://img.shields.io/badge/python-3.13--3.14-blue.svg)](https://www.python.org/downloads/)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-lightgray.svg)](https://www.microsoft.com/windows)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![GitHub release](https://img.shields.io/github/v/release/salmanasmat/Windows-AirPrint-Bridge?color=brightgreen)](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases/latest)
-[![GitHub All Releases](https://img.shields.io/github/downloads/salmanasmat/Windows-AirPrint-Bridge/total)](https://github.com/salmanasmat/Windows-AirPrint-Bridge/releases)
+[![GitHub release](https://img.shields.io/github/v/release/martins-vds/Windows-AirPrint-Bridge?color=brightgreen)](https://github.com/martins-vds/Windows-AirPrint-Bridge/releases/latest)
+[![GitHub All Releases](https://img.shields.io/github/downloads/martins-vds/Windows-AirPrint-Bridge/total)](https://github.com/martins-vds/Windows-AirPrint-Bridge/releases)
 
 A Windows application that exposes an AirPrint-oriented discovery service and a subset of IPP (Internet Printing Protocol) operations. It lets compatible clients on the same local network submit documents to an installed Windows printer, including USB-connected printers without their own network interface. A working Windows printer driver is still required: on Windows ARM64, this bridge does not replace or emulate an unavailable ARM64 driver.
 
-Visit the official [Windows AirPrint Bridge website](https://www.salmanasmat.com/projects/windows-airprint-bridge/) for setup guides, troubleshooting, and FAQ.
+The [upstream Windows AirPrint Bridge website](https://www.salmanasmat.com/projects/windows-airprint-bridge/) provides additional guides. Use this repository's documentation and releases for the capabilities and configuration described here.
 
 ## Features
 
-- **Driverless discovery:** Advertises IPv4 IPP/IPPS, the Everywhere `_print` subtype, and Apple's `_universal` subtype on the detected interface.
+- **Driverless discovery:** Advertises IPv4/IPv6 IPP/IPPS, the Everywhere `_print` subtype, and Apple's `_universal` subtype on the selected interface.
 - **Consistent printer identity:** Uses matching deterministic UUIDs and color-aware URF declarations in discovery and IPP responses. These declarations are not evidence of Apple certification or compatibility with every OS release.
 - **HTTP/1.1 & Chunked Transfer Encoding:** A custom HTTP server that natively handles the `Expect: 100-continue` and chunked HTTP payloads sent by iOS for large print jobs.
 - **Robust Headless PDF Rendering:** Avoids unreliable Windows shell commands (like `ShellExecute printto`) which break when Microsoft Edge is the default PDF viewer. Instead, it uses `PyMuPDF` to render documents natively.
@@ -46,7 +46,11 @@ PDF page/document color overrides. Media collections include driver-backed
 size, margins, source and type; only the declared choices are accepted.
 Advertised resolutions are applied to the Windows DEVMODE; normal quality and
 the default output bin are supported, not imaginary finishing hardware.
-Driver defaults are not presented as sensed, loaded-paper readiness. Backend query failures
+Driver defaults are not presented as sensed, loaded-paper readiness. Operators
+can explicitly declare loaded stock with `printer_media_ready`; absent declarations
+remain IPP `no-value`. Optional `Identify-Printer` requires an installed provider
+that actually performs a declared printer-panel action, not a log-only substitute.
+Backend query failures
 produce errors, not invented idle/ready states.
 
 Job IDs are allocated independently of request IDs and mapped to actual
@@ -86,15 +90,23 @@ against an untrusted client that can supply another name.
 
 The behavioral tests exercise real HTTP requests, independent IPP decoding,
 real SQLite persistence, and stateful substitutes for documented Windows
-interfaces. The source-pinned PWG protocol regression runs in CI and locally;
-its original transcript and narrowly corrected diagnostic transcript are kept
-separately. See the [conformance audit](docs/ipp-everywhere-self-certification-audit.md)
+interfaces. The source-pinned PWG protocol regression runs in CI and locally,
+without modifying expectations or allowing known failures.
+See the [conformance audit](docs/ipp-everywhere-self-certification-audit.md)
 and [runner instructions](#external-pwg-protocol-regression).
 These checks do not replace physical-device testing or the complete
 [PWG IPP Everywhere self-certification tests](https://www.pwg.org/ipp/everywhere.html).
 
 > [!TIP]
-> **v1.4.3 Release Highlights:**
+> **v1.5.0 Release Highlights:**
+> - **Validated job lifecycle:** IPP 1.1/2.0 submission, staged single-document jobs, cancellation, persistent job identity/status, and bounded private document storage.
+> - **Truthful capabilities:** Driver-backed media and settings, explicit operator-declared loaded stock, and optional Identify-Printer actions through a real configured notifier.
+> - **IPv4/IPv6 IPP and IPPS:** Same-interface DNS-SD publication, shared listener limits, TLS Upgrade, and matching ASCII DNS-SD/URI/certificate identities for internationalized computer names.
+> - **Reproducible conformance checks:** Unchanged posted tools report 38 protocol passes, 10 discovery passes, and 32 document passes, with profile/capability skips documented in the [audit](docs/ipp-everywhere-self-certification-audit.md). These are logical-profile integration results, not physical-output verification or certification.
+> - **Native Windows distributions:** Separate ARM64 and AMD64 executables/installers with published checksums. A working driver for the host architecture remains required.
+
+> [!NOTE]
+> **Previous v1.4.3 Highlights:**
 > - **Fixed Apple Raster (URF) Page Header Offsets (Issue #11):** Corrected `convert_urf_to_pdf()` to read `width`, `height`, and `dpi` at the spec-compliant CUPS/Apple URF offsets (`12`, `16`, `20`) instead of `16`, `20`, `8`, resolving `MemoryError` decoding failures on HarmonyOS 7 and other `image/urf` clients.
 > - **Hardened URF Decoding:** Added support for URF `page_count`, DeviceGray (`cs=4`) and CMYK (`cs=6`) color spaces. The current build uses the configurable per-job decoded-pixel budget described below.
 
@@ -131,6 +143,8 @@ AirPrint Bridge automatically detects your network interface, default physical p
     "printer_organization": "",
     "printer_organizational_unit": "",
     "printer_geo_location": "",
+    "printer_media_ready": null,
+    "printer_identification": null,
     "pages_per_minute": null,
     "pages_per_minute_color": null
 }
@@ -156,6 +170,8 @@ AirPrint Bridge automatically detects your network interface, default physical p
 | `tls_certificate_file` / `tls_private_key_file` | `""` / `""` | Optional PEM certificate chain and unencrypted private key. Set both or neither. Otherwise a private persistent self-signed identity is generated. |
 | `printer_organization` / `printer_organizational_unit` | `""` | Optional truthful description text, at most 127 UTF-8 bytes each. |
 | `printer_geo_location` | `""` | Optional `geo:latitude,longitude` URI; empty means unknown. |
+| `printer_media_ready` | `null` | Optional operator declaration of loaded stock, using supported `media`, `media-source`, and `media-type` values. Not a paper sensor; unknown/empty remains `no-value`. |
+| `printer_identification` | `null` | Optional protected executable command and supported printer-panel actions; see below. Disabled unless configured. Restart after changes. |
 | `pages_per_minute` / `pages_per_minute_color` | `null` | Optional nonnegative nominal speeds. Otherwise use reported driver rates or IPP unknown, never fabricated performance. |
 
 Resource byte counts and worker/backup counts must be positive integers. Invalid
@@ -164,6 +180,49 @@ HTTP 413; connections above worker capacity receive HTTP 503; print jobs above
 their decoded-pixel budget receive IPP `client-error-request-entity-too-large`
 (`0x0408`). These are resource budgets, not a process-wide RSS ceiling: codecs,
 temporary copies, and native printer libraries also allocate memory.
+
+For example, declare A4 stock only when that stock is actually loaded:
+
+```json
+{
+    "printer_media_ready": [
+        {"media": "iso_a4_210x297mm", "media-source": "auto", "media-type": "stationery"}
+    ]
+}
+```
+
+Each value must be supported by the selected Windows printer profile. The
+declaration is read on capability queries and is not inferred from driver defaults.
+
+An optional identification provider uses an existing absolute executable path:
+
+```json
+{
+    "printer_identification": {
+        "command": ["C:\\Program Files\\PrinterVendor\\panel-notifier.exe"],
+        "actions": ["flash"]
+    }
+}
+```
+
+The bridge does not supply that vendor-specific panel controller. Configure only
+actions it actually implements: `display`, `flash`, `sound`, or `speak`.
+The fixed command runs without a shell. It receives `AIRPRINT_PRINTER`,
+`AIRPRINT_IDENTIFY_ACTIONS` (comma-separated), and `AIRPRINT_IDENTIFY_MESSAGE`
+as environment variables; messages are limited to 127 UTF-8 bytes.
+Execution is limited to five seconds, one process at a time, and one admission
+per five seconds. Failures are reported, not treated as identification.
+Keep the provider executable and service configuration administrator-controlled.
+
+IPv4 and IPv6 records come from the same selected adapter, including link-local
+scope information. A dual-stack listener serves both families when supported;
+otherwise separate listeners share one HTTP-worker budget. Both discovery
+transports use the same HTTPS administration URL and DNS-SD hostname.
+Internationalized computer names use an ASCII IDNA hostname consistently in
+discovery, IPP URLs, and TLS certificates. If sanitization produces an oversized
+IDNA label, the bridge logs and uses a stable ASCII alias.
+Restart after changing the selected interface or its addresses so advertisements
+and generated certificate names are refreshed.
 
 Shutdown closes idle and uploading connections promptly and waits for printing
 that has already started, including its response and temporary-file cleanup.
@@ -356,26 +415,40 @@ cd ../..
 uv run --locked python -m scripts.run_ipp_conformance --source .tools/ippeveselfcert
 ```
 
-The runner verifies the unmodified checkout and exact test-file SHA-256,
-executes the original suite over a real isolated IPPS connection, then executes
-a temporary diagnostic copy with only the documented logical-printer test
-corrections. Unexpected failures, missing cases, altered sources, and
-inconsistent summaries fail the gate. `.static-analysis/ipp-everywhere*`
-retains both transcripts, JUnit results, corrected test input, and JSON evidence.
+The runner verifies the unmodified checkout and exact test-file SHA-256 and
+executes only the original suite over a real isolated IPPS connection.
+Any original failure, missing case, altered source, unexpected skip, or
+inconsistent summary fails the gate. `.static-analysis/ipp-everywhere*`
+retains the original transcript, JUnit results, server log, and JSON evidence.
+Use `--ipptool PATH --posted-archive ARCHIVE` to verify and run the unchanged
+[posted Ubuntu v1.1 Update 4 client](https://ftp.pwg.org/pub/pwg/tools/sw-ippeveselfcert11-20220819-ubuntu.tar.gz).
+An optional `--client-prefix` JSON array supplies emulator arguments on another
+architecture; evidence hashes the actual posted executable, not a launcher.
 The isolated client uses TLS 1.2, the required interoperability version: this
 pinned CUPS client's GnuTLS path fails to retry a TLS 1.3 post-handshake
 `GNUTLS_E_AGAIN`. The same failure reproduces with a standard Python TLS listener.
 This client-only configuration does not restrict the bridge's TLS versions.
-The original suite currently reports 34 passes, four documented upstream test
-defects, and three physical-device/profile skips; the diagnostic suite reports
-38 passes and those same three skips. This is not an unmodified official pass.
+The unchanged posted client and original suite report **38 passes, zero failures,
+and three logical-profile skips**. The fixture explicitly declares simulated
+loaded A4 stock; it does not pretend the driver reports sensed paper.
+A separate negative run with unknown stock confirms that an original failure
+is rejected rather than waived.
 
 The native queue substitute models actual queued/printing/completed transitions;
-no physical sheets or LAN advertisements are produced. Discovery declarations,
-document decoding and rendering have separate behavior tests. Actual DNS-SD
-network tests, printed reference-sheet inspection, official posted binaries,
-and PWG submission remain separate certification steps. IPv6 is not implemented;
-this build does not claim complete Bonjour device conformance.
+no physical sheets are produced. A separate native-network integration has
+passed all ten original DNS-SD cases between isolated client/server namespaces,
+including TLS Upgrade, IPPS resolution, and TXT/IPP consistency. The original
+script's optional `plutil` tail command is unavailable there; its original
+successful result plist is independently parsed and checked, with that exit
+status retained rather than hidden.
+The unchanged document suite also passed: **32 passes, zero failures, and 21
+capability-dependent skips** across 53 cases, using an explicitly configured
+simulated A4/Letter driver profile. Separate posted-client probes passed over
+IPv4 and IPv6, including direct IPPS. These exercise real transport, conversion,
+rendering, and simulated native job completion, not physical print quality.
+Physical reference-sheet inspection, customer-driver/platform interoperability,
+and PWG submission/approval remain separate certification steps. This build
+does not claim complete Bonjour device conformance or certification.
 
 ### Whole-production mutation coverage
 
@@ -475,6 +548,17 @@ branch. Before a new release, set the same new numeric `X.Y.Z` version in
 and commit those changes. Existing tags/releases are not overwritten. Executables
 are unsigned; environments requiring trusted publisher signatures need a signed
 distribution.
+
+For v1.5.0, the implemented logical-printer scope is complete against the gaps
+listed in the audit. Multiple-document jobs, duplex, compression beyond `none`,
+non-default output bins, finishing hardware, `print-scaling`, and `number-up`
+remain unsupported; they are not silently accepted as supported settings.
+Physical output, customer driver interoperability, and native LAN behavior still
+need verification on the intended installation. Local packaged-runtime testing
+is blocked by this host's Application Control policy; the release workflow runs
+executable and installer checks on disposable native Windows runners instead.
+Neither publishing a release nor passing those checks grants PWG or Apple
+certification.
 
 ## Diagnostics and Troubleshooting
 

@@ -62,7 +62,7 @@ module = [
 ignore_missing_imports = true
 [project]
 name = "windows-airprint-bridge"
-version = "1.4.3"
+version = "1.5.0"
 description = "Windows AirPrint and IPP bridge for local printers"
 requires-python = ">=3.13,<3.15"
 dependencies = [
@@ -71,6 +71,7 @@ dependencies = [
     "Pillow>=10.0.0",
     "PyMuPDF>=1.24.0,<2",
     "cryptography>=51.0.1",
+    "ifaddr>=0.2.0",
 ]
 
 [dependency-groups]

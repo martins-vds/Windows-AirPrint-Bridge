@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.run_ipp_conformance import diagnostic_suite, protocol_cases
+from scripts.run_ipp_conformance import protocol_cases, verify_suite
 
 
 def test_protocol_transcript_retains_pass_failure_and_profile_skip():
@@ -29,6 +29,6 @@ def test_incomplete_or_duplicate_protocol_evidence_cannot_pass(transcript):
         protocol_cases(transcript)
 
 
-def test_diagnostic_corrections_refuse_an_unreviewed_suite():
+def test_conformance_refuses_a_different_or_modified_suite():
     with pytest.raises(ValueError, match="SHA256 mismatch"):
-        diagnostic_suite(b"A different version of the protocol tests")
+        verify_suite(b"A different version of the protocol tests")

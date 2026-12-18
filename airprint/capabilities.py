@@ -5,9 +5,10 @@ from __future__ import annotations
 import socket
 import struct
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from .device import MEDIA_MARGIN_NAMES, PrinterProfile, media_margins, printer_profile
+from .identification import Identification
 from .ipp import (
     _encode_attribute,
     _encode_beg_collection,
@@ -20,6 +21,7 @@ from .ipp import (
 )
 from .limits import ResourceLimits
 from .metadata import descriptions, print_rates, status_times
+from .network import administration_url, uri_authority
 from .settings import (
     IPP_OP_CANCEL_JOB,
     IPP_OP_GET_JOB_ATTRIBUTES,
@@ -38,6 +40,7 @@ from .settings import (
     IPP_TAG_PRINTER,
     IPP_TAG_TEXT,
     IPP_TAG_URI,
+    load_config,
     logger,
 )
 from .tracking import JobRegistry
@@ -71,9 +74,10 @@ def _label(value: str) -> str:
 
 def _identity(printer_name: str, host_ip: str, hostname: str, tls_enabled: bool = False, port: int = IPP_PORT) -> bytes:
     display = f"{printer_name} ({hostname})"
+    authority = uri_authority(host_ip, port)
     schemes = (("ipp", "none"), ("ipps", "tls")) if tls_enabled else (("ipp", "none"),)
     uris = _texts(
-        "printer-uri-supported", *(f"{scheme}://{host_ip}:{port}/ipp/print" for scheme, _ in schemes), tag=IPP_TAG_URI
+        "printer-uri-supported", *(f"{scheme}://{authority}/ipp/print" for scheme, _ in schemes), tag=IPP_TAG_URI
     )
     security = _texts("uri-security-supported", *(security for _, security in schemes))
     authentication = _texts("uri-authentication-supported", *(("none",) * len(schemes)))
@@ -89,13 +93,13 @@ def _identity(printer_name: str, host_ip: str, hostname: str, tls_enabled: bool 
                 (IPP_TAG_TEXT, "printer-location", _label(f"PC: {hostname}")),
                 (IPP_TAG_TEXT, "printer-make-and-model", "Windows AirPrint Bridge"),
                 (IPP_TAG_URI, "printer-uuid", f"urn:uuid:{printer_uuid(printer_name, hostname)}"),
-                (IPP_TAG_URI, "printer-more-info", f"http://{host_ip}:{port}/"),
+                (IPP_TAG_URI, "printer-more-info", administration_url(host_ip, port, tls_enabled)),
             )
         )
     )
 
 
-def _fixed_capabilities(limits: ResourceLimits) -> bytes:
+def _fixed_capabilities(limits: ResourceLimits, identification: Identification | None = None) -> bytes:
     return b"".join(
         (
             _texts(
@@ -121,6 +125,7 @@ def _fixed_capabilities(limits: ResourceLimits) -> bytes:
                 IPP_OP_GET_PRINTER_ATTRIBUTES,
                 0x39,
                 0x3B,
+                *((0x3C,) if identification is not None else ()),
                 tag=IPP_TAG_ENUM,
             ),
             _texts("charset-configured", "utf-8", tag=IPP_TAG_CHARSET),
@@ -166,6 +171,16 @@ def _fixed_capabilities(limits: ResourceLimits) -> bytes:
             _encode_boolean_attribute("page-ranges-supported", True),
             _texts("overrides-supported", "pages", "document-numbers", "print-color-mode"),
             _integers("document-password-supported", 1023),
+            (
+                _texts("identify-actions-default", *identification.actions)
+                if identification is not None
+                else _encode_attribute(0x13, "identify-actions-default", b"")
+            ),
+            (
+                _texts("identify-actions-supported", *identification.actions)
+                if identification is not None
+                else _encode_attribute(0x13, "identify-actions-supported", b"")
+            ),
         )
     )
 
@@ -210,6 +225,47 @@ def _media_collection(
     )
 
 
+def _ready_choice(entry: Mapping[str, object], key: str, supported: Mapping[str, object]) -> str:
+    value = entry[key]
+    if not isinstance(value, str) or value not in supported:
+        raise ValueError(f"printer_media_ready has an unsupported {key}: {value!r}")
+    return value
+
+
+def _ready_stock(entry: object, profile: PrinterProfile) -> tuple[str, str, str]:
+    if not isinstance(entry, dict) or set(entry) != {"media", "media-source", "media-type"}:
+        raise ValueError("printer_media_ready entries require media, media-source, and media-type")
+    return (
+        _ready_choice(entry, "media", profile.media),
+        _ready_choice(entry, "media-source", profile.sources),
+        _ready_choice(entry, "media-type", profile.media_types),
+    )
+
+
+def _loaded_stock(profile: PrinterProfile) -> list[tuple[str, str, str]]:
+    configured = load_config().get("printer_media_ready")
+    if configured is None:
+        return []
+    if not isinstance(configured, list):
+        raise ValueError("printer_media_ready must be a list of loaded stock, or null")
+    stock = [_ready_stock(entry, profile) for entry in configured]
+    if len(set(stock)) != len(stock):
+        raise ValueError("printer_media_ready contains duplicate loaded stock")
+    return stock
+
+
+def _ready_media(profile: PrinterProfile, margins: dict[str, tuple[int, int, int, int]]) -> bytes:
+    stock = _loaded_stock(profile)
+    if not stock:
+        return _encode_attribute(0x13, "media-ready", b"") + _encode_attribute(0x13, "media-col-ready", b"")
+    return _texts("media-ready", *dict.fromkeys(media for media, _, _ in stock)) + b"".join(
+        _encode_media_col_entry(
+            "media-col-ready" if index == 0 else "", *profile.media[media], margins[media], source, kind
+        )
+        for index, (media, source, kind) in enumerate(stock)
+    )
+
+
 def _media_attributes(profile: PrinterProfile) -> bytes:
     margins = {name: media_margins(profile, name) for name in profile.media}
     return b"".join(
@@ -219,8 +275,7 @@ def _media_attributes(profile: PrinterProfile) -> bytes:
             _texts("media-col-supported", "media-size", *MEDIA_MARGIN_NAMES, "media-source", "media-type"),
             _texts("media-source-supported", *profile.sources),
             _texts("media-type-supported", *profile.media_types),
-            _encode_attribute(0x13, "media-ready", b""),
-            _encode_attribute(0x13, "media-col-ready", b""),
+            _ready_media(profile, margins),
             _media_collection("media-col-default", profile.default_media, profile, margins),
             _media_collections(profile, margins),
             b"".join(
@@ -266,7 +321,13 @@ def _resolution_attributes(profile: PrinterProfile) -> bytes:
 
 
 def _build_printer_attributes(
-    printer_name: str, host_ip: str, *, tls_enabled: bool = False, jobs: JobRegistry | None = None, port: int = IPP_PORT
+    printer_name: str,
+    host_ip: str,
+    *,
+    tls_enabled: bool = False,
+    jobs: JobRegistry | None = None,
+    port: int = IPP_PORT,
+    identification: Identification | None = None,
 ) -> bytes:
     hostname = socket.gethostname()
     profile = printer_profile(printer_name)
@@ -274,7 +335,7 @@ def _build_printer_attributes(
     configuration = b"".join(
         (
             _identity(printer_name, host_ip, hostname, tls_enabled, port),
-            _fixed_capabilities(jobs.limits if jobs is not None else ResourceLimits()),
+            _fixed_capabilities(jobs.limits if jobs is not None else ResourceLimits(), identification),
             _resolution_attributes(profile),
             _color_attributes(profile.color),
             _media_attributes(profile),

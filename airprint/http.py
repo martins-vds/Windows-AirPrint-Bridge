@@ -13,6 +13,7 @@ from io import BufferedIOBase
 from typing import ClassVar
 from urllib.parse import urlsplit
 
+from .identification import Identification
 from .ipp import (
     build_ipp_response,
     parse_ipp_request,
@@ -112,6 +113,7 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
     host_ip: str = "127.0.0.1"
     protocol_version = "HTTP/1.1"
     spooler: ClassVar[DocumentSpooler] = staticmethod(spool_to_printer)
+    identification: ClassVar[Identification | None] = None
 
     def log_message(self, fmt: str, *args: object) -> None:
         logger.info("HTTP  %s  %s", self.address_string(), fmt % args)
@@ -244,6 +246,7 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
                 secure=isinstance(self.connection, ssl.SSLSocket),
                 tls_enabled=self.server.tls_context is not None,
                 port=self.server.server_port,
+                identification=self.identification,
             )
         )
 

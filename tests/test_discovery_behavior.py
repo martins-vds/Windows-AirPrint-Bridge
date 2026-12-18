@@ -3,6 +3,7 @@
 import logging
 import socket
 
+import ifaddr
 import pytest
 
 from airprint.discovery import MDNSAdvertiser, get_local_ip
@@ -37,7 +38,7 @@ def test_primary_and_airprint_subtype_describe_same_printer(printer_system, monk
             b"pdl": b"application/pdf,image/urf,image/jpeg,image/png,image/pwg-raster",
             b"Color": b"T" if color else b"F",
             b"Duplex": b"F",
-            b"adminurl": b"http://192.0.2.10:1631/",
+            b"adminurl": b"http://workstation.local:1631/",
             b"priority": b"50",
             b"URF": b"W8,SRGB24,V1.4,RS300-600,DM1" if color else b"W8,V1.4,RS300-600,DM1",
             b"UUID": b"4077850b-e284-5713-8a90-2d85e79c98d1",
@@ -93,7 +94,7 @@ def test_non_ascii_names_fit_dns_byte_limits_without_splitting_utf8(printer_syst
             assert 0 < len(host.encode("utf-8")) <= 63
             assert "\ufffd" not in instance + host
             assert f"{name} ({hostname})".startswith(instance)
-            assert hostname.startswith(host)
+            assert hostname.startswith(host.encode("ascii").decode("idna"))
             assert info.properties[b"product"] == f"({name})".encode()
     finally:
         advertiser.unregister()
@@ -154,30 +155,58 @@ def test_duplicate_registration_is_rejected_without_losing_existing_services(pri
 
 @pytest.mark.parametrize("unreachable,expected", [(False, "192.0.2.10"), (True, "127.0.0.1")])
 def test_route_selection_always_closes_udp_socket(monkeypatch, caplog, unreachable, expected):
+    allocated = []
+
     class RouteSocket(OfflineSocket):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            allocated.append(self)
+
         def connect(self, address):
             if unreachable:
                 raise OSError("No route")
             return super().connect(address)
 
-    route = RouteSocket(socket.AF_INET, socket.SOCK_DGRAM)
-
-    def create_socket(family=socket.AF_INET, kind=socket.SOCK_STREAM, proto=0, fileno=None):
-        if family != socket.AF_INET or kind != socket.SOCK_DGRAM:
-            return OfflineSocket(family, kind, proto, fileno=fileno)
-        return route
-
-    monkeypatch.setattr(socket, "socket", create_socket)
+    monkeypatch.setattr(socket, "socket", RouteSocket)
+    if unreachable:
+        monkeypatch.setattr(ifaddr, "get_adapters", lambda: [])
     caplog.set_level(logging.DEBUG)
     assert get_local_ip() == expected
-    assert route.fileno() == -1
+    assert allocated and all(route.fileno() == -1 for route in allocated)
     messages = [record.getMessage().casefold() for record in caplog.records]
     assert any("local ip" in message and expected in message for message in messages)
     errors = [record for record in caplog.records if record.exc_info]
     if unreachable:
-        assert len(errors) == 1
-        assert "loopback" in errors[0].getMessage().casefold()
-        assert errors[0].exc_info is not None and isinstance(errors[0].exc_info[1], OSError)
-        assert str(errors[0].exc_info[1]) == "No route"
+        assert "loopback" in caplog.text.casefold()
+        assert errors
+        assert all(record.exc_info is not None and str(record.exc_info[1]) == "No route" for record in errors)
     else:
         assert not errors
+
+
+@pytest.mark.parametrize("secure", [False, True])
+def test_dns_sd_publishes_both_address_families_and_one_canonical_tls_administration_url(
+    printer_system, monkeypatch, secure
+):
+    monkeypatch.setattr(socket, "gethostname", lambda: "workstation")
+    discovery = Discovery()
+    advertiser = MDNSAdvertiser(
+        "Canon",
+        "192.0.2.10",
+        1631,
+        secure=secure,
+        tls_enabled=True,
+        addresses=("192.0.2.10", "2001:db8::10", "fe80::10%12"),
+        zeroconf_factory=discovery,
+    )
+    advertiser.register()
+    try:
+        for info in discovery.services:
+            assert set(info.parsed_addresses()) == {"192.0.2.10", "2001:db8::10", "fe80::10"}
+            assert info.properties[b"adminurl"] == b"https://workstation.local:1631/"
+        assert all(
+            connection.interfaces == ["192.0.2.10", "2001:db8::10", "fe80::10%12"]
+            for connection in discovery.connections
+        )
+    finally:
+        advertiser.unregister()

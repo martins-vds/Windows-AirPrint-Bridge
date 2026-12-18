@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import signal
+import socket
 import sys
 import threading
 from contextlib import ExitStack, contextmanager
@@ -16,7 +17,9 @@ import win32serviceutil
 
 from .discovery import MDNSAdvertiser, get_local_ip
 from .http import IPPRequestHandler, ThreadedIPPServer
+from .identification import Identification
 from .limits import ResourceLimits
+from .network import interface_addresses, mdns_hostname, server_bindings
 from .printers import get_default_printer
 from .settings import IPP_PORT, configure_logging, job_state_path, load_config, logger
 from .tls import server_context
@@ -53,6 +56,8 @@ def main(shutdown_event: threading.Event) -> None:
     limits = ResourceLimits.from_config(config)
     configure_logging(limits)
     address = get_local_ip()
+    addresses = interface_addresses(address)
+    identification_provider = Identification.from_config(config)
     printer = get_default_printer()
     if not printer:
         logger.critical("No default printer configured; aborting")
@@ -60,24 +65,36 @@ def main(shutdown_event: threading.Event) -> None:
 
     class ConfiguredHandler(IPPRequestHandler):
         printer_name = printer
-        host_ip = address
+        host_ip = mdns_hostname(socket.gethostname())
+        identification = identification_provider
 
     with ExitStack() as cleanup:
         jobs = JobRegistry(job_state_path(), limits)
         cleanup.callback(jobs.close)
-        context = server_context(config, address)
-        server = ThreadedIPPServer(
-            ("0.0.0.0", IPP_PORT), ConfiguredHandler, limits=limits, jobs=jobs, tls_context=context
-        )
-        cleanup.callback(server.server_close)
-        advertiser = MDNSAdvertiser(printer, address, IPP_PORT, tls_enabled=True)
+        context = server_context(config, address, addresses=addresses)
+        worker_slots = threading.BoundedSemaphore(limits.max_request_workers)
+        servers = []
+        for binding in server_bindings(addresses):
+            server = ThreadedIPPServer(
+                (binding, IPP_PORT),
+                ConfiguredHandler,
+                limits=limits,
+                jobs=jobs,
+                tls_context=context,
+                worker_slots=worker_slots,
+            )
+            cleanup.callback(server.server_close)
+            servers.append(server)
+            logger.info("IPP server listening on %s:%d", binding, IPP_PORT)
+        advertiser = MDNSAdvertiser(printer, address, IPP_PORT, tls_enabled=True, addresses=addresses)
         cleanup.callback(advertiser.unregister)
         advertiser.register()
-        secure_advertiser = MDNSAdvertiser(printer, address, IPP_PORT, secure=True)
+        secure_advertiser = MDNSAdvertiser(printer, address, IPP_PORT, secure=True, addresses=addresses)
         cleanup.callback(secure_advertiser.unregister)
         secure_advertiser.register()
-        logger.info("IPP server listening on 0.0.0.0:%d", IPP_PORT)
-        with _running_server(server, shutdown_event):
+        with ExitStack() as running:
+            for server in servers:
+                running.enter_context(_running_server(server, shutdown_event))
             try:
                 shutdown_event.wait()
             except KeyboardInterrupt:

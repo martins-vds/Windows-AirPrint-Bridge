@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 
 from .capabilities import _build_printer_attributes
+from .identification import Identification
 from .ipp import (
     AttributeReader,
     _encode_attribute,
@@ -27,6 +28,7 @@ from .jobs import (
     spool_job,
 )
 from .limits import ResourceLimitExceeded, ResourceLimits
+from .network import uri_authority
 from .pending import StagingCapacityExceeded
 from .requests import IPPError, Request, encode_field, read_fields
 from .settings import IPP_PORT, logger
@@ -158,7 +160,7 @@ def _job_attributes(
     secure: bool = False,
     port: int = IPP_PORT,
 ) -> bytes:
-    root = f"{'ipps' if secure else 'ipp'}://{host}:{port}/ipp/print"
+    root = f"{'ipps' if secure else 'ipp'}://{uri_authority(host, port)}/ipp/print"
     template = bytes.fromhex(JobOptions.restore(job.options).accepted_template) if job.options is not None else b""
     attributes = b"\x02" + _job_description(job, root, jobs) + template + _job_state_attributes(job)
     names = set(read_fields(AttributeReader(b"\x00" * 8 + attributes + b"\x03", strict=True)))
@@ -196,6 +198,7 @@ class Operations:
     secure: bool = False
     tls_enabled: bool = False
     port: int = IPP_PORT
+    identification: Identification | None = None
     _document_password: bytes | None = field(default=None, init=False, repr=False)
 
     def run(self) -> tuple[int, bytes]:
@@ -210,6 +213,7 @@ class Operations:
             11: self.get_printer_attributes,
             0x39: self.cancel_my_jobs,
             0x3B: self.close_job,
+            0x3C: self.identify_printer,
         }
         operation = operations.get(self.request.operation)
         if operation is None:
@@ -220,6 +224,13 @@ class Operations:
     def validate_job(self) -> tuple[int, bytes]:
         validated = validate_job(self.request, self.printer, limits=self.limits)
         return (1 if validated.unsupported else 0), validated.unsupported
+
+    def identify_printer(self) -> tuple[int, bytes]:
+        self.request.printer_target()
+        if self.identification is None:
+            raise IPPError(0x0501, "Identify-Printer is not configured")
+        self.identification.identify(self.request, self.printer)
+        return 0, b""
 
     def print_job(self) -> tuple[int, bytes]:
         validated = validate_job(self.request, self.printer, limits=self.limits)
@@ -362,7 +373,12 @@ class Operations:
         if mime not in DOCUMENT_FORMATS:
             raise IPPError(0x040A, "Unsupported document format")
         attributes = _build_printer_attributes(
-            self.printer, self.host, tls_enabled=self.tls_enabled, jobs=self.jobs, port=self.port
+            self.printer,
+            self.host,
+            tls_enabled=self.tls_enabled,
+            jobs=self.jobs,
+            port=self.port,
+            identification=self.identification,
         )
         requested = {value.text() for value in self.request.values("requested-attributes", 0x44)}
         return 0, _printer_selection(attributes, requested)
@@ -378,6 +394,7 @@ def _perform(
     secure: bool = False,
     tls_enabled: bool = False,
     port: int = IPP_PORT,
+    identification: Identification | None = None,
 ) -> tuple[int, bytes]:
     try:
         request = Request.parse(raw)
@@ -385,7 +402,7 @@ def _perform(
         if isinstance(error, IPPError):
             raise
         raise IPPError(0x0400, str(error)) from error
-    return Operations(request, printer, host, jobs, spooler, limits, secure, tls_enabled, port).run()
+    return Operations(request, printer, host, jobs, spooler, limits, secure, tls_enabled, port, identification).run()
 
 
 _EXPECTED_ERRORS = {
@@ -422,10 +439,13 @@ def process_ipp(
     secure: bool = False,
     tls_enabled: bool = False,
     port: int = IPP_PORT,
+    identification: Identification | None = None,
 ) -> bytes:
     _, _, identifier, major, minor = parse_ipp_request(raw)
     try:
-        status, attributes = _perform(raw, printer, host, jobs, spooler, limits, secure, tls_enabled, port)
+        status, attributes = _perform(
+            raw, printer, host, jobs, spooler, limits, secure, tls_enabled, port, identification
+        )
     except IPPError as error:
         logger.warning("IPP request %d rejected: %s", identifier, error)
         status, attributes = error.status, error.unsupported

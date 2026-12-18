@@ -522,6 +522,10 @@ def test_finished_connections_are_not_retained_by_the_server(resource_servers):
     reference, worker = accepted[0]
     worker.join(timeout=3)
     assert not worker.is_alive()
+    # Joining the worker does not join the accept loop dispatching it.
+    deadline = time.monotonic() + 3
+    while reference() is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert reference() is None
 
 
