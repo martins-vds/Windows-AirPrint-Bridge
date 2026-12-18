@@ -6,6 +6,7 @@ import pymupdf
 import pytest
 
 import airprint_bridge as bridge
+from airprint.limits import ResourceLimitExceeded, ResourceLimits
 
 
 @pytest.mark.parametrize(
@@ -38,16 +39,72 @@ def test_unspecified_packbits_background_is_white():
 
 
 def raster_file(kind, *, width=32, height=32, dpi=300, bits=8, color_space=0, body=b"\x1f\x80", count=1):
+    x_dpi, y_dpi = dpi if isinstance(dpi, tuple) else (dpi, dpi)
     if kind == "URF":
         header = bytearray(32)
         header[0:2] = bytes([bits, color_space])
-        for offset, value in [(12, width), (16, height), (20, dpi)]:
+        for offset, value in [(12, width), (16, height), (20, x_dpi)]:
             struct.pack_into("!I", header, offset, value)
         return b"UNIRAST\x00" + struct.pack("!I", count) + header + body
     header = bytearray(1796)
-    for offset, value in [(276, dpi), (372, width), (376, height), (388, bits), (400, color_space)]:
+    for offset, value in [
+        (276, x_dpi),
+        (280, y_dpi),
+        (372, width),
+        (376, height),
+        (384, min(8, bits)),
+        (388, bits),
+        (392, (width * bits + 7) // 8),
+        (400, color_space),
+        (420, max(1, bits // 8)),
+    ]:
         struct.pack_into("!I", header, offset, value)
     return b"RaS2" + header + body
+
+
+@pytest.mark.parametrize("kind,second_dpi,second_size", [("URF", 144, (36, 72)), ("PWG", (144, 72), (36, 144))])
+def test_each_raster_page_keeps_its_physical_size_when_resolution_changes(tmp_path, kind, second_dpi, second_size):
+    first = raster_file(kind, width=72, height=144, dpi=72, count=2, body=b"\x8f\x47\x00")
+    second = raster_file(kind, width=72, height=144, dpi=second_dpi, body=b"\x8f\x47\xff")
+    source = tmp_path / f"mixed-resolution.{kind.lower()}"
+    source.write_bytes(first + second[12 if kind == "URF" else 4 :])
+    convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
+    with pymupdf.open(convert(str(source))) as document:
+        assert len(document) == 2
+        assert tuple(document[0].rect)[2:] == pytest.approx((72, 144))
+        assert tuple(document[1].rect)[2:] == pytest.approx(second_size)
+        assert document[0].get_pixmap().pixel(10, 10) == (0, 0, 0)
+        assert document[1].get_pixmap().pixel(10, 10) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("kind", ["URF", "PWG"])
+@pytest.mark.parametrize("truncation", ["partial-header", "empty-page", "partial-page"])
+def test_a_truncated_last_page_does_not_produce_a_partial_document(tmp_path, caplog, kind, truncation):
+    source = tmp_path / f"truncated-last-page.{kind.lower()}"
+    first = raster_file(kind, count=2)
+    last = raster_file(kind, body=b"\x00\x80" if truncation == "partial-page" else b"")
+    tail = last[12 if kind == "URF" else 4 :]
+    source.write_bytes(first + (tail[:-1] if truncation == "partial-header" else tail))
+    convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
+    assert convert(str(source)) == str(source)
+    assert not source.with_suffix(".pdf").exists()
+    assert any(record.exc_info for record in caplog.records)
+
+
+def test_a_missing_declared_urf_page_does_not_produce_a_partial_document(tmp_path, caplog):
+    source = tmp_path / "missing-page.urf"
+    source.write_bytes(raster_file("URF", count=2))
+    assert bridge.convert_urf_to_pdf(str(source)) == str(source)
+    assert not source.with_suffix(".pdf").exists()
+    assert any("page count" in str(record.exc_info[1]) for record in caplog.records if record.exc_info)
+
+
+def test_urf_cmyk_white_runs_remain_uninked_white_in_the_pdf(tmp_path):
+    source = tmp_path / "cmyk-white.urf"
+    source.write_bytes(raster_file("URF", bits=32, color_space=6))
+    with pymupdf.open(bridge.convert_urf_to_pdf(str(source))) as document:
+        assert len(document) == 1
+        assert document[0].get_pixmap().pixel(1, 1) == (255, 255, 255)
 
 
 @pytest.mark.parametrize(
@@ -162,31 +219,37 @@ def test_invalid_or_unsafe_page_dimensions_leave_original_file(tmp_path, kind, w
     original = raster_file(kind, width=width, height=height)
     source.write_bytes(original)
     convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
-    assert convert(str(source)) == str(source)
+    if width and height:
+        with pytest.raises(ResourceLimitExceeded, match=f"{width}x{height}"):
+            convert(str(source))
+    else:
+        assert convert(str(source)) == str(source)
     assert source.read_bytes() == original
     assert not source.with_suffix(".pdf").exists()
 
 
 @pytest.mark.parametrize("kind", ["URF", "PWG"])
-def test_exact_page_memory_limit_is_allowed_without_allocating_missing_scanlines(tmp_path, kind):
+def test_a_complete_page_can_use_the_exact_configured_decode_budget(tmp_path, kind):
     source = tmp_path / f"boundary.{kind.lower()}"
-    source.write_bytes(raster_file(kind, width=16384, height=16384))
+    source.write_bytes(raster_file(kind))
     convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
-    output = convert(str(source))
+    output = convert(str(source), limits=ResourceLimits(max_raster_bytes=1024))
     assert output == str(source.with_suffix(".pdf"))
     with pymupdf.open(output) as document:
-        assert document[0].rect.width == pytest.approx(16384 * 72 / 300)
+        assert document[0].rect.width == pytest.approx(32 * 72 / 300)
         assert document[0].rect.height == pytest.approx(32 * 72 / 300)
+        assert document[0].get_pixmap().pixel(1, 1) == (255, 255, 255)
 
 
 @pytest.mark.parametrize("kind", ["URF", "PWG"])
-def test_default_dpi_and_partial_height_use_decoded_scanlines(tmp_path, kind):
-    source = tmp_path / f"partial.{kind.lower()}"
-    source.write_bytes(raster_file(kind, dpi=0, body=b"\x09\x80"))
+def test_unspecified_resolution_keeps_the_complete_page_at_default_dpi(tmp_path, kind):
+    source = tmp_path / f"default-resolution.{kind.lower()}"
+    source.write_bytes(raster_file(kind, dpi=0))
     convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
     with pymupdf.open(convert(str(source))) as document:
         assert len(document) == 1
-        assert document[0].rect.height == pytest.approx(10 * 72 / 300)
+        assert document[0].rect.width == pytest.approx(32 * 72 / 300)
+        assert document[0].rect.height == pytest.approx(32 * 72 / 300)
 
 
 @pytest.mark.parametrize("kind", ["URF", "PWG"])
@@ -270,9 +333,12 @@ def test_one_pixel_dimensions_are_valid(tmp_path, kind, width, height):
 @pytest.mark.parametrize("kind,color_space", [("URF", 1), ("PWG", 19)])
 def test_memory_guard_counts_all_color_channels(tmp_path, caplog, kind, color_space):
     source = tmp_path / f"oversized-color.{kind.lower()}"
-    source.write_bytes(raster_file(kind, width=16384, height=5462, bits=24, color_space=color_space))
+    first = raster_file(kind, count=2)
+    last = raster_file(kind, width=16384, height=5462, bits=24, color_space=color_space)
+    source.write_bytes(first + last[12 if kind == "URF" else 4 :])
     convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
-    assert convert(str(source)) == str(source)
+    with pytest.raises(ResourceLimitExceeded, match="16384x5462"):
+        convert(str(source))
     assert "16384x5462" in caplog.text
     assert not source.with_suffix(".pdf").exists()
 
@@ -282,7 +348,8 @@ def test_unsigned_large_dimensions_are_rejected_before_decode_and_reported_accur
     source = tmp_path / f"unsigned-size.{kind.lower()}"
     source.write_bytes(raster_file(kind, width=2**31, height=1))
     convert = {"URF": bridge.convert_urf_to_pdf, "PWG": bridge.convert_pwg_to_pdf}[kind]
-    assert convert(str(source)) == str(source)
+    with pytest.raises(ResourceLimitExceeded, match="2147483648x1"):
+        convert(str(source))
     assert "2147483648x1" in caplog.text
 
 

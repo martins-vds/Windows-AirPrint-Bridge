@@ -3,6 +3,7 @@
 import copy
 import ctypes
 import operator
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -16,6 +17,10 @@ CONSTANTS = SimpleNamespace(
     DM_COPIES=0x100,
     DM_COLOR=0x800,
     DM_DUPLEX=0x1000,
+    DM_PRINTQUALITY=0x400,
+    DM_YRESOLUTION=0x2000,
+    DM_DEFAULTSOURCE=0x200,
+    DM_MEDIATYPE=0x2000000,
     DMDUP_SIMPLEX=1,
     DMCOLOR_MONOCHROME=1,
     DMCOLOR_COLOR=2,
@@ -32,6 +37,10 @@ CONSTANTS = SimpleNamespace(
     DC_PAPERSIZE=3,
     DC_PAPERNAMES=16,
     DC_COLORDEVICE=32,
+    DC_ENUMRESOLUTIONS=13,
+    DC_BINS=6,
+    DC_MEDIATYPES=35,
+    DC_PRINTRATEPPM=31,
     LOGPIXELSX=88,
     LOGPIXELSY=90,
     HORZRES=8,
@@ -42,9 +51,22 @@ CONSTANTS = SimpleNamespace(
 class DevMode:
     _integer_fields = {
         **dict.fromkeys(
-            ("Color", "Orientation", "Copies", "PaperSize", "PaperWidth", "PaperLength", "Duplex"), ctypes.c_int16
+            (
+                "Color",
+                "Orientation",
+                "Copies",
+                "PaperSize",
+                "PaperWidth",
+                "PaperLength",
+                "Duplex",
+                "PrintQuality",
+                "YResolution",
+                "DefaultSource",
+            ),
+            ctypes.c_int16,
         ),
         "Fields": ctypes.c_uint32,
+        "MediaType": ctypes.c_uint32,
     }
 
     def __setattr__(self, name, value):
@@ -65,6 +87,10 @@ class DevMode:
         self.PaperWidth = 0
         self.PaperLength = 0
         self.Duplex = 1
+        self.PrintQuality = 72
+        self.YResolution = 72
+        self.DefaultSource = 7
+        self.MediaType = 1
 
 
 def driver_mode():
@@ -106,10 +132,15 @@ class Spooler:
         self.adjusted_paper = None
         self.merged = []
         self.forms = [(9, {"x": 2100, "y": 2970}, "A4")]
+        self.resolutions = ((72, 72), (144, 144))
+        self.bins = (7, 4)
+        self.media_types = (1, 2, 3)
+        self.print_rates = {1: 10, 2: 5}
         self.jobs = {}
         self.next_job = 201
         self.status = 0
         self.delayed_delete = False
+        self.completions = {}
 
     def _fail(self, operation):
         if operation in self.failures:
@@ -169,6 +200,10 @@ class Spooler:
             "Copies": 0x100,
             "Color": 0x800,
             "Duplex": 0x1000,
+            "PrintQuality": 0x400,
+            "YResolution": 0x2000,
+            "DefaultSource": 0x200,
+            "MediaType": 0x2000000,
         }.items():
             if not output.Fields & flag:
                 setattr(output, field, getattr(self.printers[name], field))
@@ -197,6 +232,9 @@ class Spooler:
             "pDocument": title,
             "pUserName": "Windows service account",
             "Status": 8,  # JOB_STATUS_SPOOLING
+            "TotalPages": 0,
+            "PagesPrinted": 0,
+            "pDevMode": copy.deepcopy(self.printers[printer]),
             "Submitted": datetime.now(timezone.utc),
         }
         return identifier
@@ -207,7 +245,15 @@ class Spooler:
         job = self.jobs.get(identifier)
         if job is None or job["pPrinterName"] != self.handles[handle]:
             raise WindowsError(87, "GetJob", "The parameter is incorrect")
+        scheduled = self.completions.get(identifier)
+        if scheduled is not None and job["Status"] == 0 and time.monotonic() >= scheduled[0]:
+            job.update(Status=128, PagesPrinted=scheduled[1])
+            del self.completions[identifier]
         return copy.deepcopy(job)
+
+    def complete_after(self, identifier, pages, delay):
+        self.jobs[identifier]["TotalPages"] = pages
+        self.completions[identifier] = (time.monotonic() + delay, pages)
 
     def SetJob(self, handle, identifier, level, info, command):
         self._fail("SetJob")
@@ -218,16 +264,24 @@ class Spooler:
         else:
             del self.jobs[identifier]
 
-    def DeviceCapabilities(self, name, port, capability):
+    def DeviceCapabilities(self, name, port, capability, mode=None):
         self._fail("DeviceCapabilities")
         assert name in self.printers and isinstance(port, str)
         if capability == 32 and self.color < 0:
             raise WindowsError(87, "DeviceCapabilities", "The driver did not provide color capabilities")
+        if capability == 31:
+            rate = self.print_rates[(mode or self.printers[name]).Color]
+            if rate < 0:
+                raise WindowsError(87, "DeviceCapabilities", "The driver did not provide a nominal print rate")
+            return rate
         return {
             32: self.color,
             2: tuple(paper for paper, _, _ in self.forms),
             3: tuple(copy.deepcopy(size) for _, size, _ in self.forms),
             16: tuple(name for _, _, name in self.forms),
+            13: tuple({"xdpi": x, "ydpi": y} for x, y in self.resolutions),
+            6: self.bins,
+            35: self.media_types,
         }[capability]
 
 

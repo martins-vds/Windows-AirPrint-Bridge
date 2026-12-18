@@ -6,6 +6,15 @@ import socket
 logger = logging.getLogger("airprint_bridge")
 
 
+def dns_label(value: str) -> str:
+    """Reserve DNS-SD conflict suffix space without splitting UTF-8 characters."""
+    return value.encode("utf-8")[:60].decode("utf-8", errors="ignore")
+
+
+def mdns_hostname(hostname: str) -> str:
+    return dns_label(hostname.translate(str.maketrans(" /\\.", "----"))) + ".local"
+
+
 def get_local_ip() -> str:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:

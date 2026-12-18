@@ -58,19 +58,22 @@ def test_custom_driver_forms_are_advertised_with_their_real_dimensions(printer_s
 
 def test_default_paper_is_not_misrepresented_as_sensed_loaded_paper(printer_system):
     attributes = _capabilities()
-    assert "media-ready" not in attributes
-    assert "media-col-ready" not in attributes
-    assert "media-source-supported" not in attributes
-    assert "media-type-supported" not in attributes
-    assert attributes["media-col-supported"] == (0x44, ["media-size"])
+    assert attributes["media-ready"] == (0x13, [None])
+    assert attributes["media-col-ready"] == (0x13, [None])
 
 
-def test_capabilities_do_not_invent_device_speed_quality_or_certification(printer_system):
-    attributes = _capabilities()
-    assert "pages-per-minute" not in attributes
-    assert "print-quality-supported" not in attributes
-    assert "ipp-features-supported" not in attributes
-    assert not any(name.startswith("media-") and "margin" in name for name in attributes)
+def test_nominal_speeds_follow_the_driver_and_unavailable_rates_remain_unknown(printer_system):
+    spooler, _, _ = printer_system
+    spooler.print_rates = {1: 17, 2: 8}
+    known = _capabilities()
+    assert known["pages-per-minute"] == (0x21, [17])
+    assert known["pages-per-minute-color"] == (0x21, [8])
+    spooler.print_rates = {1: -1, 2: 0}
+    unknown = _capabilities()
+    assert unknown["pages-per-minute"] == (0x12, [None])
+    assert unknown["pages-per-minute-color"] == (0x12, [None])
+    spooler.color = 0
+    assert "pages-per-minute-color" not in _capabilities()
 
 
 def test_queue_query_failure_is_not_an_idle_and_ready_printer(printer_system):
@@ -91,3 +94,18 @@ def test_printer_identity_is_stable_until_its_host_identity_changes(printer_syst
     assert first["printer-name"] == moved["printer-name"] == (0x42, ["Canon"])
     assert "workstation" in first["printer-info"][1][0]
     assert "replacement-workstation" in moved["printer-info"][1][0]
+
+
+@pytest.mark.parametrize("character,count,visible", [("\u5370", 60, 42), ("\u00e9", 80, 63)])
+def test_long_unicode_queue_labels_remain_valid_ipp_text_without_changing_queue_identity(
+    printer_system, character, count, visible
+):
+    spooler, _, _ = printer_system
+    name = character * count
+    spooler.printers[name] = spooler.printers["Canon"]
+    _, groups = response_groups(bridge.build_ipp_response(37, 0, bridge._build_printer_attributes(name, "192.0.2.10")))
+    attributes = groups[4]
+    assert attributes["printer-name"] == (0x42, [character * visible])
+    assert attributes["printer-info"][1][0] == character * visible
+    assert attributes["printer-uuid"] != _capabilities()["printer-uuid"]
+    assert attributes["printer-make-and-model"] == _capabilities()["printer-make-and-model"]

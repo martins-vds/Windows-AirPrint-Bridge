@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import struct
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from urllib.parse import SplitResult, urlsplit
 
 from .ipp import AttributeReader, IPPAttribute, _encode_attribute, parse_ipp_request
@@ -21,7 +21,7 @@ class IPPError(ValueError):
 @dataclass(frozen=True)
 class Value:
     tag: int
-    data: bytes | dict[str, list[Value]]
+    data: bytes | dict[str, list[Value]] = field(repr=False)
 
     def octets(self) -> bytes:
         if not isinstance(self.data, bytes):
@@ -98,8 +98,15 @@ def _collection(attributes: Iterator[IPPAttribute], group: int) -> dict[str, lis
 
 
 def _validate_scalar(tag: int, data: bytes) -> None:
-    if tag in (0x21, 0x23) and len(data) != 4:
-        raise ValueError("An IPP integer or enum must contain four bytes")
+    fixed = {
+        0x21: (4, "integer"),
+        0x23: (4, "enum"),
+        0x31: (11, "dateTime"),
+        0x32: (9, "resolution"),
+        0x33: (8, "rangeOfInteger"),
+    }.get(tag)
+    if fixed is not None and len(data) != fixed[0]:
+        raise ValueError(f"An IPP {fixed[1]} must contain {fixed[0]} bytes")
     if tag == 0x22 and data not in (b"\x00", b"\x01"):
         raise ValueError("Invalid IPP boolean")
 
@@ -196,8 +203,8 @@ def _uri_syntax(value: str) -> None:
 def _uri(value: str) -> str:
     _uri_syntax(value)
     parsed = _uri_parts(value)
-    if parsed.scheme != "ipp":
-        raise IPPError(0x040C, "Only the ipp URI scheme is supported")
+    if parsed.scheme not in ("ipp", "ipps"):
+        raise IPPError(0x040C, "Only the ipp URI scheme and its secure ipps variant are supported")
     _uri_authority(parsed)
     return parsed.path
 
@@ -206,8 +213,18 @@ def _request_groups(fields: dict[str, Field], operation: int) -> None:
     groups = {field.group for field in fields.values()}
     if not groups.issubset({1, 2}):
         raise IPPError(0x0400, "Invalid request attribute group")
-    if 2 in groups and operation not in (2, 4):
+    if 2 in groups and operation not in (2, 4, 5):
         raise IPPError(0x0400, "This operation does not accept job-template attributes")
+
+
+def _user_uri(request: Request) -> str | None:
+    if "requesting-user-uri" not in request.fields:
+        return None
+    value = request.text("requesting-user-uri", 0x45)
+    _uri_syntax(value)
+    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", value) is None:
+        raise IPPError(0x0400, "requesting-user-uri must be an absolute URI")
+    return value
 
 
 def _request_order(fields: dict[str, Field]) -> None:
@@ -217,8 +234,8 @@ def _request_order(fields: dict[str, Field]) -> None:
 
 
 def _request_document(operation: int, document: bytes) -> None:
-    if operation != 2 and document:
-        raise IPPError(0x0400, "Only Print-Job accepts document data")
+    if operation not in (2, 6) and document:
+        raise IPPError(0x0400, "Only Print-Job and Send-Document accept document data")
 
 
 def _natural_language(language: str) -> None:
@@ -235,13 +252,14 @@ def _job_uri_id(path: str) -> int:
 
 @dataclass(frozen=True)
 class Request:
-    raw: bytes
+    raw: bytes = field(repr=False)
     operation: int
     id: int
     major: int
     minor: int
     fields: dict[str, Field]
-    document: bytes
+    document: bytes = field(repr=False)
+    user_uri: str | None = None
 
     @classmethod
     def parse(cls, raw: bytes) -> Request:
@@ -259,7 +277,7 @@ class Request:
         request = cls(raw, operation, identifier, major, minor, fields, raw[reader.document_offset :])
         request._required_attributes()
         _request_document(operation, request.document)
-        return request
+        return replace(request, user_uri=_user_uri(request))
 
     def _required_attributes(self) -> None:
         if list(self.fields)[:2] != ["attributes-charset", "attributes-natural-language"]:
@@ -323,9 +341,11 @@ class Request:
             raise IPPError(0x0400, "Use job-uri or printer-uri plus job-id, not both")
         return _job_uri_id(_uri(self.text("job-uri", 0x45)))
 
-    def requested_attributes(self) -> set[str] | None:
+    def requested_attributes(self, *, default: set[str] | None = None) -> set[str] | None:
         values = self.values("requested-attributes", 0x44)
         requested = {value.text() for value in values}
-        if not requested or "all" in requested:
+        if not requested:
+            return default
+        if "all" in requested:
             return None
         return requested

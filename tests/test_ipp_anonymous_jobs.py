@@ -28,3 +28,4 @@ def test_a_client_without_identity_can_find_its_jobs_without_seeing_named_users_
         assert [fields["job-id"][1][0] for group, fields in groups if group == 2] == [identifier]
         _, saved = _job(address, identifier)
         assert saved[2]["job-originating-user-name"] == (0x42, ["anonymous"])
+        assert saved[2]["job-originating-user-uri"] == (0x12, [None])

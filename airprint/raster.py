@@ -7,9 +7,12 @@ import struct
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
+
+import pymupdf
 
 from .limits import ResourceLimitExceeded, ResourceLimits, check_budget
 from .settings import MAGIC_JPEG, MAGIC_PDF, MAGIC_PNG, MAGIC_PWG, MAGIC_URF, logger
@@ -94,7 +97,7 @@ class _Pixels:
 class _Page:
     width: int
     height: int
-    dpi: int
+    dpi: tuple[int, int]
     pixels: _Pixels
 
 
@@ -121,7 +124,7 @@ def _urf_header(header: bytes) -> _Page:
     return _Page(
         _uint(header, 12),
         _uint(header, 16),
-        _uint(header, 20) or 300,
+        (_uint(header, 20) or 300,) * 2,
         _urf_pixels(header[0], header[1]),
     )
 
@@ -130,7 +133,7 @@ def _pwg_header(header: bytes) -> _Page:
     return _Page(
         _uint(header, 372),
         _uint(header, 376),
-        _uint(header, 276) or 300,
+        (_uint(header, 276) or 300, _uint(header, 280) or _uint(header, 276) or 300),
         _pwg_pixels(_uint(header, 388), _uint(header, 400)),
     )
 
@@ -148,20 +151,20 @@ def _validate_header(data: bytes, magic: bytes, size: int) -> None:
 
 def _validate_page(page: _Page) -> None:
     if min(page.width, page.height) == 0:
-        raise StopIteration
-    if page.width * page.height * page.pixels.channels > _MAX_PAGE_BYTES:
-        logger.warning("Raster page dimensions exceed safety limit: %dx%d", page.width, page.height)
-        raise StopIteration
+        raise ValueError(f"Raster page dimensions must be positive: {page.width}x{page.height}")
+    check_budget(
+        page.width * page.height * page.pixels.channels, _MAX_PAGE_BYTES, f"Raster page {page.width}x{page.height}"
+    )
 
 
-def _page_image(page: _Page, data: bytes) -> Image.Image | None:
+def _page_image(page: _Page, data: bytes) -> Image.Image:
     from PIL import Image, ImageOps
 
     row_bytes = page.width * page.pixels.channels
-    height = min(page.height, len(data) // row_bytes)
-    if height == 0:
-        return None
-    image = Image.frombytes(page.pixels.mode, (page.width, height), data[: height * row_bytes])
+    expected = row_bytes * page.height
+    if len(data) != expected:
+        raise ValueError(f"Incomplete raster page: expected {expected} decoded bytes, received {len(data)}")
+    image = Image.frombytes(page.pixels.mode, (page.width, page.height), data)
     try:
         if page.pixels.inverted:
             converted = ImageOps.invert(image)
@@ -177,7 +180,7 @@ def _page_image(page: _Page, data: bytes) -> Image.Image | None:
         raise
 
 
-class _RasterPages(Iterator["tuple[Image.Image | None, int]"]):
+class _RasterPages(Iterator["tuple[Image.Image, tuple[int, int]]"]):
     def __init__(self, data: bytes, kind: str, max_bytes: int):
         magic, self.offset, self.header_size, self.read_header = _FORMATS[kind]
         _validate_header(data, magic, self.offset)
@@ -187,12 +190,16 @@ class _RasterPages(Iterator["tuple[Image.Image | None, int]"]):
         self.images = 0
         self.remaining = max_bytes
 
-    def __next__(self) -> tuple[Image.Image | None, int]:
+    def __next__(self) -> tuple[Image.Image, tuple[int, int]]:
         if self.images >= self.limit:
+            raise StopIteration
+        if self.offset == len(self.data):
+            if self.limit != math.inf:
+                raise ValueError("Raster data ended before its declared page count")
             raise StopIteration
         end = self.offset + self.header_size
         if end > len(self.data):
-            raise StopIteration
+            raise ValueError("Truncated raster page header")
         page = self.read_header(self.data[self.offset : end])
         _validate_page(page)
         pixels, self.offset = _decode_packbits_raster_page(
@@ -206,23 +213,28 @@ class _RasterPages(Iterator["tuple[Image.Image | None, int]"]):
         )
         self.remaining -= len(pixels)
         image = _page_image(page, pixels)
-        if image is not None:
-            self.images += 1
+        self.images += 1
         return image, page.dpi
 
 
-def _save_pdf(pages: list[tuple[Image.Image | None, int]], path: str) -> None:
-    images = [image for image, _ in pages if image is not None]
-    if not images:
-        raise ValueError("Raster file has no decodable pages")
-    images[0].save(path, "PDF", save_all=True, append_images=images[1:], resolution=pages[-1][1])
+def _save_pdf(pages: list[tuple[Image.Image, tuple[int, int]]], path: str) -> None:
+    with pymupdf.open() as document:
+        for image, dpi in pages:
+            with BytesIO() as encoded:
+                image.save(encoded, "PDF", dpi=dpi)
+                with pymupdf.open(stream=encoded.getvalue(), filetype="pdf") as page:
+                    document.insert_pdf(page)
+        if not len(document):
+            raise ValueError("Raster file has no decodable pages")
+        document.save(path, deflate=True)
 
 
-def _collect_pages(data: bytes, kind: str, maximum: int, cleanup: ExitStack) -> list[tuple[Image.Image | None, int]]:
+def _collect_pages(
+    data: bytes, kind: str, maximum: int, cleanup: ExitStack
+) -> list[tuple[Image.Image, tuple[int, int]]]:
     pages = []
     for image, dpi in _RasterPages(data, kind, maximum):
-        if image is not None:
-            cleanup.callback(image.close)
+        cleanup.callback(image.close)
         pages.append((image, dpi))
     return pages
 

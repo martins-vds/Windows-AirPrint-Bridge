@@ -2,7 +2,9 @@
 
 import gc
 import http.client
+import io
 import logging
+import os
 import socket
 import threading
 import time
@@ -16,11 +18,105 @@ import pytest
 from PIL import Image
 
 import airprint_bridge as bridge
+from airprint.jobs import JobOptions, JobProgress, spool_job
 from airprint.limits import ResourceLimitExceeded, ResourceLimits
+from airprint.pending import PendingDocuments, StagingCapacityExceeded
 from tests.test_ipp_behavior import _wire_attribute
 from tests.test_ipp_behavior import client_packet as request_packet
 from tests.test_ipp_behavior import pdf_document as pdf_document
 from tests.test_raster_behavior import raster_file
+
+
+@pytest.mark.parametrize("format", ["JPEG", "PNG"])
+def test_decoded_image_documents_remain_private_until_spooling_and_are_removed_afterward(format):
+    encoded = io.BytesIO()
+    with Image.new("RGB", (12, 16), "red") as image:
+        image.save(encoded, format=format)
+    observed: list[Path] = []
+
+    def spool(
+        file_path: str,
+        printer_name: str,
+        *,
+        options: JobOptions,
+        progress: JobProgress | None,
+        document_password: bytes | None,
+    ) -> int:
+        document = Path(file_path)
+        observed.append(document)
+        if os.name != "nt":
+            assert document.stat().st_mode & 0o077 == 0
+        with pymupdf.open(document) as decoded:
+            assert len(decoded) == 1
+            pixels = decoded[0].get_pixmap()
+            red, green, blue = pixels.pixel(pixels.width // 2, pixels.height // 2)
+            assert red > green and red > blue
+        return 101
+
+    spool_job(
+        encoded.getvalue(),
+        "Canon",
+        spool,
+        options=JobOptions((210, 297), 1, "color", 3, "Private image", "one-sided"),
+    )
+    assert len(observed) == 1 and not observed[0].exists()
+
+
+@pytest.mark.parametrize("disposition", ["locked", "externally-removed"])
+def test_staging_cleanup_preserves_capacity_until_the_file_is_gone_and_can_be_retried(
+    tmp_path, pdf_document, monkeypatch, caplog, disposition
+):
+    staging = PendingDocuments(tmp_path / "pending", ResourceLimits(max_staged_bytes=len(pdf_document)))
+    staging.put(1, pdf_document)
+    held = staging.get(1)
+    assert held is not None
+    denied = [disposition == "locked"]
+    unlink = Path.unlink
+
+    def remove(path, missing_ok=False):
+        if path == held.path and denied[0]:
+            raise PermissionError(13, "Access is denied", str(path))
+        return unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", remove)
+    if disposition == "externally-removed":
+        held.path.unlink()
+    staging.release(1)
+    if disposition == "locked":
+        assert held.path.read_bytes() == pdf_document
+        with pytest.raises(StagingCapacityExceeded, match="staging budget"):
+            staging.put(2, pdf_document)
+        assert any(
+            record.levelname == "ERROR"
+            and "pending" in record.getMessage().lower()
+            and "1" in record.getMessage()
+            and record.exc_info
+            and isinstance(record.exc_info[1], PermissionError)
+            for record in caplog.records
+        )
+        denied[0] = False
+        staging.release(1)
+    staging.put(2, pdf_document)
+    next_document = staging.get(2)
+    assert next_document is not None and next_document.path.read_bytes() == pdf_document
+    staging.close()
+    assert not held.path.exists() and not next_document.path.exists()
+
+
+def test_staging_restart_removes_abandoned_documents_without_removing_unrelated_files(tmp_path, pdf_document):
+    directory = tmp_path / "pending"
+    abandoned = PendingDocuments(directory, ResourceLimits())
+    abandoned.put(1, pdf_document)
+    note = directory / "operator-note"
+    note.write_text("Retain this note")
+    del abandoned
+    recovered = PendingDocuments(directory, ResourceLimits())
+    recovered.put(1, pdf_document)
+    current = recovered.get(1)
+    assert current is not None and current.path.read_bytes() == pdf_document
+    assert note.read_text() == "Retain this note"
+    recovered.close()
+    assert list(directory.iterdir()) == [note]
 
 
 @pytest.fixture
@@ -173,7 +269,10 @@ def test_raster_conversion_releases_native_pixels_without_waiting_for_cyclic_gc(
 @pytest.mark.parametrize("existing", [False, True])
 def test_failed_pdf_write_reclaims_partial_output_and_preserves_input(tmp_path, monkeypatch, caplog, kind, existing):
     def fail_after_header(image, output, *args, **kwargs):
-        Path(output).write_bytes(b"%PDF-partial")
+        if hasattr(output, "write"):
+            output.write(b"%PDF-partial")
+        else:
+            Path(output).write_bytes(b"%PDF-partial")
         raise OSError("Write failed after the PDF header")
 
     source = tmp_path / f"failed.{kind.lower()}"
@@ -275,18 +374,22 @@ def test_chunk_metadata_cannot_bypass_the_request_resource_budget(resource_serve
         response.read()
 
 
-def test_worker_capacity_returns_503_and_is_reusable_after_disconnect(resource_servers):
+def test_worker_capacity_returns_503_and_is_reusable_after_disconnect(resource_servers, caplog):
     server = resource_servers(limits=ResourceLimits.from_config({"max_request_workers": 1}))
     host, port = server.server_address
     with closing(http.client.HTTPConnection(host, port, timeout=3)) as occupied:
         occupied.request("GET", "/")
         assert occupied.getresponse().read()
-        with closing(http.client.HTTPConnection(host, port, timeout=3)) as rejected:
-            rejected.request("GET", "/")
-            response = rejected.getresponse()
+        with socket.create_connection((host, port), timeout=3) as rejected:
+            response = http.client.HTTPResponse(rejected)
+            response.begin()
             assert response.status == 503
             assert response.getheader("Connection") == "close"
             assert response.read() == b""
+            with closing(http.client.HTTPConnection(host, port, timeout=1)) as next_rejection:
+                next_rejection.request("GET", "/")
+                response = next_rejection.getresponse()
+                assert response.status == 503 and response.read() == b""
     deadline = time.monotonic() + 3
     while True:
         with closing(http.client.HTTPConnection(host, port, timeout=3)) as next_client:
@@ -296,6 +399,20 @@ def test_worker_capacity_returns_503_and_is_reusable_after_disconnect(resource_s
             if response.status == 200:
                 break
             assert response.status == 503 and time.monotonic() < deadline
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+    assert any(
+        record.levelname == "WARNING"
+        and "worker" in record.getMessage().lower()
+        and "limit" in record.getMessage().lower()
+        for record in caplog.records
+    )
+    assert any(
+        "rejected" in record.getMessage().lower()
+        and record.exc_info
+        and isinstance(record.exc_info[1], TimeoutError)
+        and record.exc_info[2] is not None
+        for record in caplog.records
+    )
 
 
 def test_inactivity_timeout_reclaims_a_persistent_connection(resource_servers):

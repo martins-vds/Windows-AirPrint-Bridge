@@ -44,7 +44,12 @@ with JobRegistry(Path(sys.argv[1]), ResourceLimits()).submitting("Canon", "Inter
     now = [0.0]
     with running_bridge(path=database, limits=ResourceLimits(max_tracked_jobs=1), clock=lambda: now[0]) as address:
         _, history = response_groups(
-            _post(address, packet(10, operation_attributes=(("which-jobs", "completed", 0x44),)))
+            _post(
+                address,
+                packet(
+                    10, operation_attributes=(("which-jobs", "completed", 0x44), ("requested-attributes", "all", 0x44))
+                ),
+            )
         )
         assert history[2]["job-id"] == (0x21, [identifier])
         assert history[2]["job-originating-user-name"] == (0x42, ["alice"])

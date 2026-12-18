@@ -32,7 +32,8 @@ def test_a_client_can_display_the_discovered_printer_and_open_its_information_pa
             model = client.values("printer-make-and-model", 0x41)[0]
             location = client.values("printer-location", 0x41)[0]
             identifier = UUID(client.values("printer-uuid", 0x45)[0].removeprefix("urn:uuid:"))
-            assert "Canon" in model
+            assert "Windows AirPrint Bridge" in model
+            assert "Canon" in client.values("printer-info", 0x41)[0]
             assert "workstation" in location
             assert all(UUID(info.properties[b"UUID"].decode()) == identifier for info in discovery.services)
             for info in discovery.services:

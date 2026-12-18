@@ -16,13 +16,17 @@ from tests.test_printing_behavior import print_device as print_device
 
 @pytest.mark.parametrize("selection", ["all", "printer-description"])
 def test_an_explicit_all_or_description_query_returns_the_complete_printer_description(running_bridge, selection):
-    with running_bridge() as address:
+    with running_bridge(clock=lambda: 1700000000.0) as address:
         _, baseline = response_groups(_post(address, packet(11)))
         header, selected = response_groups(
             _post(address, packet(11, operation_attributes=(("requested-attributes", selection, 0x44),)))
         )
         assert header[2] == 0
-        assert selected[4] == baseline[4]
+        if selection == "all":
+            assert selected[4] == baseline[4]
+        else:
+            assert "copies-default" not in selected[4]
+            assert selected[4]["printer-uri-supported"] == baseline[4]["printer-uri-supported"]
         assert selected[4]["printer-name"] == (0x42, ["Canon"])
 
 
@@ -37,11 +41,43 @@ def test_a_client_can_request_several_printer_attributes_without_corrupting_the_
         assert selected[4] == {"printer-name": (0x42, ["Canon"]), "printer-state": (0x23, [3])}
 
 
+@pytest.mark.parametrize("selection", ["job-description", "job-template"])
+def test_job_selection_groups_can_be_combined_with_individual_attributes(running_bridge, pdf_document, selection):
+    with running_bridge() as address:
+        _, created = _submit(address, pdf_document, name="Grouped invoice", job_attributes=(("copies", 2, 0x21),))
+        identifier = created[2]["job-id"][1][0]
+        extra = "copies" if selection == "job-description" else "job-name"
+        header, selected = response_groups(
+            _post(
+                address,
+                packet(
+                    9,
+                    operation_attributes=(
+                        ("job-id", identifier, 0x21),
+                        ("requested-attributes", selection, 0x44),
+                        ("", extra, 0x44),
+                    ),
+                ),
+            )
+        )
+        assert header[2] == 0
+        assert selected[2]["copies"] == (0x21, [2])
+        assert selected[2]["job-name"] == (0x42, ["Grouped invoice"])
+        if selection == "job-description":
+            assert selected[2]["job-id"] == (0x21, [identifier])
+            assert selected[2]["job-state"] == (0x23, [3])
+            assert "media" not in selected[2] and "print-color-mode" not in selected[2]
+        else:
+            assert selected[2]["media"] == (0x44, ["iso_a4_210x297mm"])
+            assert "job-id" not in selected[2] and "job-state" not in selected[2]
+
+
 def test_returned_job_uris_use_the_reachable_bridge_host_and_preserve_resource_identity(running_bridge, pdf_document):
     with running_bridge() as address:
         _, created = _submit(address, pdf_document, name="Client document")
         identifier = created[2]["job-id"][1][0]
         _, listed = response_sequence(_post(address, packet(10)))
+        assert [set(values) for group, values in listed if group == 2] == [{"job-id", "job-uri"}]
         _, queried = _job(address, identifier)
         descriptions = [created[2], queried[2], *(values for group, values in listed if group == 2)]
         for job in descriptions:
@@ -49,6 +85,7 @@ def test_returned_job_uris_use_the_reachable_bridge_host_and_preserve_resource_i
             uri = job["job-uri"][1][0]
             location = urlsplit(uri)
             assert location.hostname == address[0]
+            assert location.port == address[1]
             host = location.hostname
             header, same_job = response_groups(
                 _post(

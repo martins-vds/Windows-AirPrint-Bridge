@@ -19,6 +19,7 @@ from .http import IPPRequestHandler, ThreadedIPPServer
 from .limits import ResourceLimits
 from .printers import get_default_printer
 from .settings import IPP_PORT, configure_logging, job_state_path, load_config, logger
+from .tls import server_context
 from .tracking import JobRegistry
 
 
@@ -48,7 +49,8 @@ def _running_server(server: ThreadedIPPServer, stop: threading.Event):
 
 
 def main(shutdown_event: threading.Event) -> None:
-    limits = ResourceLimits.from_config(load_config())
+    config = load_config()
+    limits = ResourceLimits.from_config(config)
     configure_logging(limits)
     address = get_local_ip()
     printer = get_default_printer()
@@ -62,11 +64,18 @@ def main(shutdown_event: threading.Event) -> None:
 
     with ExitStack() as cleanup:
         jobs = JobRegistry(job_state_path(), limits)
-        server = ThreadedIPPServer(("0.0.0.0", IPP_PORT), ConfiguredHandler, limits=limits, jobs=jobs)
+        cleanup.callback(jobs.close)
+        context = server_context(config, address)
+        server = ThreadedIPPServer(
+            ("0.0.0.0", IPP_PORT), ConfiguredHandler, limits=limits, jobs=jobs, tls_context=context
+        )
         cleanup.callback(server.server_close)
-        advertiser = MDNSAdvertiser(printer, address, IPP_PORT)
+        advertiser = MDNSAdvertiser(printer, address, IPP_PORT, tls_enabled=True)
         cleanup.callback(advertiser.unregister)
         advertiser.register()
+        secure_advertiser = MDNSAdvertiser(printer, address, IPP_PORT, secure=True)
+        cleanup.callback(secure_advertiser.unregister)
+        secure_advertiser.register()
         logger.info("IPP server listening on 0.0.0.0:%d", IPP_PORT)
         with _running_server(server, shutdown_event):
             try:

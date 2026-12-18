@@ -3,6 +3,8 @@
 import importlib
 import runpy
 import signal
+import socket
+import ssl
 import sys
 import threading
 from collections.abc import Callable
@@ -20,7 +22,12 @@ import zeroconf
 import airprint_bridge as bridge
 from airprint import runtime
 from tests.discovery_fakes import Discovery
+from tests.ipp_wire import response_groups
 from tests.runtime_fakes import SCM, Servers, WindowsError, start_call
+from tests.test_ipp_behavior import _post
+from tests.test_ipp_conformance import packet
+from tests.test_ipps_transport import secure_post
+from tests.test_printing_behavior import print_device as print_device
 
 
 @pytest.fixture
@@ -55,6 +62,10 @@ def test_bridge_starts_and_stops_server_and_both_advertisements(platform_runtime
         assert {info.type for info in discovery.services} == {
             "_ipp._tcp.local.",
             "_universal._sub._ipp._tcp.local.",
+            "_print._sub._ipp._tcp.local.",
+            "_ipps._tcp.local.",
+            "_universal._sub._ipps._tcp.local.",
+            "_print._sub._ipps._tcp.local.",
         }
         assert all(info.parsed_addresses() == [server.handler.host_ip] for info in discovery.services)
         assert all(
@@ -68,6 +79,54 @@ def test_bridge_starts_and_stops_server_and_both_advertisements(platform_runtime
     messages = [message.casefold() for message in caplog.messages]
     assert any("listening" in message and "0.0.0.0:631" in message for message in messages)
     assert any("shut" in message and "clean" in message for message in messages)
+
+
+def test_runtime_publishes_endpoints_that_answer_verified_ipps_and_plain_ipp(print_device, monkeypatch):
+    _, _, _, config = print_device
+    discovery = Discovery()
+    stop = threading.Event()
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    listener = runtime.ThreadedIPPServer
+
+    def loopback_listener(address, handler, **options):
+        return listener(("127.0.0.1", address[1]), handler, **options)
+
+    monkeypatch.setattr(runtime, "ThreadedIPPServer", loopback_listener)
+    monkeypatch.setattr(runtime, "IPP_PORT", port)
+    monkeypatch.setattr(runtime, "get_local_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(zeroconf, "Zeroconf", discovery)
+    running = start_call(runtime.main, stop)
+    try:
+        assert discovery.ready.wait(3)
+        trusted = ssl.create_default_context(cafile=str(config.with_name("airprint-tls") / "certificate.pem"))
+        header, attributes = secure_post(("127.0.0.1", port), trusted, packet(11))
+        assert header[2] == 0
+        assert set(attributes[4]["printer-uri-supported"][1]) == {
+            f"ipp://127.0.0.1:{port}/ipp/print",
+            f"ipps://127.0.0.1:{port}/ipp/print",
+        }
+        assert response_groups(_post(("127.0.0.1", port), packet(11)))[0][2] == 0
+        services = {info.type: info for info in discovery.services}
+        assert set(services) == {
+            "_ipp._tcp.local.",
+            "_universal._sub._ipp._tcp.local.",
+            "_print._sub._ipp._tcp.local.",
+            "_ipps._tcp.local.",
+            "_universal._sub._ipps._tcp.local.",
+            "_print._sub._ipps._tcp.local.",
+        }
+        for kind, info in services.items():
+            assert info.port == port and info.parsed_addresses() == ["127.0.0.1"]
+            assert info.properties[b"TLS"] == b"1.2"
+            scheme = "https" if "_ipps." in kind else "http"
+            assert info.properties[b"adminurl"] == f"{scheme}://127.0.0.1:{port}/".encode()
+    finally:
+        stop.set()
+        running.result(timeout=3)
+    assert not discovery.services
+    assert all(connection.closed for connection in discovery.connections)
 
 
 def test_bind_failure_leaves_no_live_discovery_or_server(platform_runtime):

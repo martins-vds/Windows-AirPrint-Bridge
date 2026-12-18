@@ -7,17 +7,19 @@ import struct
 import uuid
 from collections.abc import Iterable
 
-from .device import PrinterProfile, printer_profile
+from .device import MEDIA_MARGIN_NAMES, PrinterProfile, media_margins, printer_profile
 from .ipp import (
     _encode_attribute,
     _encode_beg_collection,
     _encode_boolean_attribute,
     _encode_end_collection,
-    _encode_media_size_member,
+    _encode_media_col_entry,
     _encode_member_integer,
     _encode_range_attribute,
     _encode_text_attribute,
 )
+from .limits import ResourceLimits
+from .metadata import descriptions, print_rates, status_times
 from .settings import (
     IPP_OP_CANCEL_JOB,
     IPP_OP_GET_JOB_ATTRIBUTES,
@@ -38,6 +40,8 @@ from .settings import (
     IPP_TAG_URI,
     logger,
 )
+from .tracking import JobRegistry
+from .validation import JOB_TEMPLATE_ATTRIBUTES
 
 
 def printer_uuid(printer_name: str, hostname: str) -> str:
@@ -61,25 +65,37 @@ def _integers(name: str, *values: int, tag: int = IPP_TAG_INTEGER) -> bytes:
     return _values(tag, name, (struct.pack("!i", value) for value in values))
 
 
-def _identity(printer_name: str, host_ip: str, hostname: str) -> bytes:
+def _label(value: str) -> str:
+    return value.encode("utf-8")[:127].decode("utf-8", errors="ignore")
+
+
+def _identity(printer_name: str, host_ip: str, hostname: str, tls_enabled: bool = False, port: int = IPP_PORT) -> bytes:
     display = f"{printer_name} ({hostname})"
-    return b"".join(
-        _encode_text_attribute(tag, name, value)
-        for tag, name, value in (
-            (IPP_TAG_URI, "printer-uri-supported", f"ipp://{host_ip}:{IPP_PORT}/ipp/print"),
-            (IPP_TAG_KEYWORD, "uri-security-supported", "none"),
-            (IPP_TAG_KEYWORD, "uri-authentication-supported", "none"),
-            (IPP_TAG_NAME, "printer-name", printer_name),
-            (IPP_TAG_TEXT, "printer-info", display),
-            (IPP_TAG_TEXT, "printer-location", f"PC: {hostname}"),
-            (IPP_TAG_TEXT, "printer-make-and-model", display),
-            (IPP_TAG_URI, "printer-uuid", f"urn:uuid:{printer_uuid(printer_name, hostname)}"),
-            (IPP_TAG_URI, "printer-more-info", f"http://{host_ip}:{IPP_PORT}/"),
+    schemes = (("ipp", "none"), ("ipps", "tls")) if tls_enabled else (("ipp", "none"),)
+    uris = _texts(
+        "printer-uri-supported", *(f"{scheme}://{host_ip}:{port}/ipp/print" for scheme, _ in schemes), tag=IPP_TAG_URI
+    )
+    security = _texts("uri-security-supported", *(security for _, security in schemes))
+    authentication = _texts("uri-authentication-supported", *(("none",) * len(schemes)))
+    return (
+        uris
+        + security
+        + authentication
+        + b"".join(
+            _encode_text_attribute(tag, name, value)
+            for tag, name, value in (
+                (IPP_TAG_NAME, "printer-name", _label(printer_name)),
+                (IPP_TAG_TEXT, "printer-info", _label(display)),
+                (IPP_TAG_TEXT, "printer-location", _label(f"PC: {hostname}")),
+                (IPP_TAG_TEXT, "printer-make-and-model", "Windows AirPrint Bridge"),
+                (IPP_TAG_URI, "printer-uuid", f"urn:uuid:{printer_uuid(printer_name, hostname)}"),
+                (IPP_TAG_URI, "printer-more-info", f"http://{host_ip}:{port}/"),
+            )
         )
     )
 
 
-def _fixed_capabilities() -> bytes:
+def _fixed_capabilities(limits: ResourceLimits) -> bytes:
     return b"".join(
         (
             _texts(
@@ -97,10 +113,14 @@ def _fixed_capabilities() -> bytes:
                 "operations-supported",
                 IPP_OP_PRINT_JOB,
                 IPP_OP_VALIDATE_JOB,
+                5,
+                6,
                 IPP_OP_CANCEL_JOB,
                 IPP_OP_GET_JOB_ATTRIBUTES,
                 IPP_OP_GET_JOBS,
                 IPP_OP_GET_PRINTER_ATTRIBUTES,
+                0x39,
+                0x3B,
                 tag=IPP_TAG_ENUM,
             ),
             _texts("charset-configured", "utf-8", tag=IPP_TAG_CHARSET),
@@ -115,9 +135,37 @@ def _fixed_capabilities() -> bytes:
             _integers("copies-default", 1),
             _texts("ipp-versions-supported", "1.1", "2.0"),
             _encode_boolean_attribute("multiple-document-jobs-supported", False),
-            _texts("pdl-override-supported", "not-attempted"),
+            _texts("pdl-override-supported", "attempted"),
             _texts("compression-supported", "none"),
             _texts("which-jobs-supported", "not-completed", "completed", "all"),
+            _texts("output-bin-default", "auto"),
+            _texts("output-bin-supported", "auto"),
+            _integers("print-quality-default", 4, tag=IPP_TAG_ENUM),
+            _integers("print-quality-supported", 4, tag=IPP_TAG_ENUM),
+            _integers("finishings-default", 3, tag=IPP_TAG_ENUM),
+            _integers("finishings-supported", 3, tag=IPP_TAG_ENUM),
+            _encode_boolean_attribute("job-ids-supported", True),
+            _encode_boolean_attribute("requesting-user-uri-supported", True),
+            _encode_boolean_attribute("preferred-attributes-supported", False),
+            _texts("ipp-features-supported", "ipp-everywhere", "ipp-everywhere-server", "page-overrides"),
+            _texts(
+                "job-creation-attributes-supported",
+                "job-name",
+                "requesting-user-name",
+                "requesting-user-uri",
+                "document-format",
+                "ipp-attribute-fidelity",
+                *sorted(JOB_TEMPLATE_ATTRIBUTES),
+            ),
+            _encode_attribute(0x13, "job-constraints-supported", b""),
+            _encode_attribute(0x13, "job-resolvers-supported", b""),
+            _integers("multiple-operation-time-out", limits.multi_operation_timeout_seconds),
+            _texts("multiple-operation-time-out-action", "abort-job"),
+            _texts("multiple-document-handling-default", "separate-documents-collated-copies"),
+            _texts("multiple-document-handling-supported", "separate-documents-collated-copies"),
+            _encode_boolean_attribute("page-ranges-supported", True),
+            _texts("overrides-supported", "pages", "document-numbers", "print-color-mode"),
+            _integers("document-password-supported", 1023),
         )
     )
 
@@ -145,29 +193,40 @@ def _media_size_collection(name: str, width: float, height: float) -> bytes:
     )
 
 
-def _media_collections(media: dict[str, tuple[float, float]]) -> bytes:
+def _media_collections(profile: PrinterProfile, margins: dict[str, tuple[int, int, int, int]]) -> bytes:
     sizes = []
     database = []
-    for index, (width, height) in enumerate(media.values()):
+    for index, (keyword, (width, height)) in enumerate(profile.media.items()):
         sizes.append(_media_size_collection("media-size-supported" if index == 0 else "", width, height))
-        database.append(_media_collection("media-col-database" if index == 0 else "", width, height))
+        database.append(_media_collection("media-col-database" if index == 0 else "", keyword, profile, margins))
     return b"".join(sizes + database)
 
 
-def _media_collection(name: str, width: float, height: float) -> bytes:
-    return _encode_beg_collection(name) + _encode_media_size_member(width, height) + _encode_end_collection()
+def _media_collection(
+    name: str, keyword: str, profile: PrinterProfile, margins: dict[str, tuple[int, int, int, int]]
+) -> bytes:
+    return _encode_media_col_entry(
+        name, *profile.media[keyword], margins[keyword], next(iter(profile.sources)), next(iter(profile.media_types))
+    )
 
 
-def _media_attributes(default: str, media: dict[str, tuple[float, float]]) -> bytes:
-    width, height = media[default]
-    ready = _media_collection("media-col-default", width, height)
+def _media_attributes(profile: PrinterProfile) -> bytes:
+    margins = {name: media_margins(profile, name) for name in profile.media}
     return b"".join(
         (
-            _texts("media-default", default),
-            _texts("media-supported", *media),
-            _texts("media-col-supported", "media-size"),
-            ready,
-            _media_collections(media),
+            _texts("media-default", profile.default_media),
+            _texts("media-supported", *profile.media),
+            _texts("media-col-supported", "media-size", *MEDIA_MARGIN_NAMES, "media-source", "media-type"),
+            _texts("media-source-supported", *profile.sources),
+            _texts("media-type-supported", *profile.media_types),
+            _encode_attribute(0x13, "media-ready", b""),
+            _encode_attribute(0x13, "media-col-ready", b""),
+            _media_collection("media-col-default", profile.default_media, profile, margins),
+            _media_collections(profile, margins),
+            b"".join(
+                _integers(name + "-supported", *sorted({value[index] for value in margins.values()}))
+                for index, name in enumerate(MEDIA_MARGIN_NAMES)
+            ),
         )
     )
 
@@ -179,21 +238,49 @@ def _live_status(profile: PrinterProfile) -> bytes:
             _texts("printer-state-reasons", *profile.reasons),
             _integers("queued-job-count", profile.queued),
             _encode_boolean_attribute("printer-is-accepting-jobs", profile.accepting),
+            _texts("printer-state-message", ", ".join(profile.reasons), tag=IPP_TAG_TEXT),
+            _encode_attribute(0x30, "printer-alert", b"" if profile.reasons == ("none",) else b"code=other"),
+            _texts(
+                "printer-alert-description",
+                "" if profile.reasons == ("none",) else ", ".join(profile.reasons),
+                tag=IPP_TAG_TEXT,
+            ),
         )
     )
 
 
-def _build_printer_attributes(printer_name: str, host_ip: str) -> bytes:
+def _resolution_attributes(profile: PrinterProfile) -> bytes:
+    return b"".join(
+        (
+            _values(
+                0x32, "printer-resolution-supported", (struct.pack("!iiB", *value, 3) for value in profile.resolutions)
+            ),
+            _encode_attribute(0x32, "printer-resolution-default", struct.pack("!iiB", *profile.default_resolution, 3)),
+            _values(
+                0x32,
+                "pwg-raster-document-resolution-supported",
+                (struct.pack("!iiB", *value, 3) for value in profile.resolutions),
+            ),
+        )
+    )
+
+
+def _build_printer_attributes(
+    printer_name: str, host_ip: str, *, tls_enabled: bool = False, jobs: JobRegistry | None = None, port: int = IPP_PORT
+) -> bytes:
     hostname = socket.gethostname()
     profile = printer_profile(printer_name)
     logger.info("Active printer default media detected: %s", profile.default_media)
-    return b"".join(
+    configuration = b"".join(
         (
-            bytes([IPP_TAG_PRINTER]),
-            _identity(printer_name, host_ip, hostname),
-            _fixed_capabilities(),
-            _live_status(profile),
+            _identity(printer_name, host_ip, hostname, tls_enabled, port),
+            _fixed_capabilities(jobs.limits if jobs is not None else ResourceLimits()),
+            _resolution_attributes(profile),
             _color_attributes(profile.color),
-            _media_attributes(profile.default_media, profile.media),
+            _media_attributes(profile),
+            descriptions(host_ip, port),
+            print_rates(profile),
         )
     )
+    state = _live_status(profile)
+    return bytes([IPP_TAG_PRINTER]) + configuration + state + status_times(profile, configuration, state, jobs)

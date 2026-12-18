@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from .settings import (
     IPP_TAG_BEG_COLLECTION,
@@ -73,6 +74,29 @@ def _encode_range_attribute(name: str, lower: int, upper: int) -> bytes:
     return _encode_attribute(IPP_TAG_RANGE, name, struct.pack("!ii", lower, upper))
 
 
+def _encode_date_time(name: str, value: float | None) -> bytes:
+    if value is None:
+        return _encode_attribute(0x13, name, b"")
+    date = datetime.fromtimestamp(value, tz=timezone.utc)
+    return _encode_attribute(
+        0x31,
+        name,
+        struct.pack(
+            "!HBBBBBBcBB",
+            date.year,
+            date.month,
+            date.day,
+            date.hour,
+            date.minute,
+            date.second,
+            date.microsecond // 100000,
+            b"+",
+            0,
+            0,
+        ),
+    )
+
+
 def _encode_additional_value(value_tag: int, value: bytes) -> bytes:
     """
     Encode an *additional value* for a multi-valued attribute.
@@ -129,7 +153,7 @@ def _encode_media_col_entry(
     attr_name: str,
     w_mm: float,
     h_mm: float,
-    margin_hmm: int = 423,
+    margin_hmm: int | tuple[int, int, int, int] = 423,
     media_source: str = "main",
     media_type: str = "stationery",
 ) -> bytes:
@@ -137,13 +161,14 @@ def _encode_media_col_entry(
     Encode a ``media-col`` collection value (used for ``media-col-default``,
     ``media-col-ready``, and ``media-col-database`` entries).
     """
+    bottom, left, right, top = (margin_hmm,) * 4 if isinstance(margin_hmm, int) else margin_hmm
     return (
         _encode_beg_collection(attr_name)
         + _encode_media_size_member(w_mm, h_mm)
-        + _encode_member_integer("media-bottom-margin", margin_hmm)
-        + _encode_member_integer("media-left-margin", margin_hmm)
-        + _encode_member_integer("media-right-margin", margin_hmm)
-        + _encode_member_integer("media-top-margin", margin_hmm)
+        + _encode_member_integer("media-bottom-margin", bottom)
+        + _encode_member_integer("media-left-margin", left)
+        + _encode_member_integer("media-right-margin", right)
+        + _encode_member_integer("media-top-margin", top)
         + _encode_member_keyword("media-source", media_source)
         + _encode_member_keyword("media-type", media_type)
         + _encode_end_collection()
@@ -243,7 +268,11 @@ class AttributeReader(Iterator[IPPAttribute]):
         return value
 
     def _value(self) -> bytes:
-        size = struct.unpack("!H", self._take(2))[0]
+        size = struct.unpack("!h", self._take(2))[0]
+        if size < 0:
+            if self.strict:
+                raise ValueError("Negative IPP attribute length")
+            raise StopIteration
         return self._take(size)
 
     def __next__(self) -> IPPAttribute:

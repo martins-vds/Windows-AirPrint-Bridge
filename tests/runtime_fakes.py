@@ -19,11 +19,12 @@ def start_call(call: Callable[..., object], *arguments: object) -> Future[object
 
 
 class Server:
-    def __init__(self, address, handler, limits, jobs):
+    def __init__(self, address, handler, limits, jobs, tls_context):
         self.address = address
         self.handler = handler
         self.limits = limits
         self.jobs = jobs
+        self.tls_context = tls_context
         self.started = threading.Event()
         self.stopped = threading.Event()
         self.stop = threading.Event()
@@ -54,10 +55,10 @@ class Servers:
         self.bind_error = None
         self.serve_error = None
 
-    def __call__(self, address, handler, *, limits, jobs):
+    def __call__(self, address, handler, *, limits, jobs, tls_context=None):
         if self.bind_error:
             raise self.bind_error
-        server = Server(address, handler, limits, jobs)
+        server = Server(address, handler, limits, jobs, tls_context)
         server.failure = self.serve_error
         self.created.append(server)
         self.bound.set()

@@ -102,6 +102,9 @@ def test_unreadable_or_unwritable_path_reports_failure_and_preserves_defaults(pr
         "log_max_bytes",
         "log_backup_count",
         "max_tracked_jobs",
+        "max_job_metadata_bytes",
+        "max_staged_bytes",
+        "multi_operation_timeout_seconds",
         "finished_retention_minutes",
     ],
 )
@@ -110,6 +113,12 @@ def test_invalid_integer_resource_policies_fail_explicitly(name, invalid):
     with pytest.raises(ValueError, match=name) as error:
         ResourceLimits.from_config({name: invalid})
     assert repr(invalid) in str(error.value)
+
+
+def test_an_unrepresentable_ipp_timeout_is_rejected_as_invalid_configuration():
+    with pytest.raises(ValueError, match="multi_operation_timeout_seconds") as error:
+        ResourceLimits.from_config({"multi_operation_timeout_seconds": 2147483648})
+    assert "2147483647" in str(error.value) and "2147483648" in str(error.value)
 
 
 @pytest.mark.parametrize("invalid", [True, "2", None, 0, -1, float("inf"), float("-inf"), float("nan")])

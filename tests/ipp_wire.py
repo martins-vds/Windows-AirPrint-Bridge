@@ -2,9 +2,21 @@
 
 import io
 import struct
+from datetime import datetime, timedelta, timezone
 from typing import TypeAlias
 
-Value: TypeAlias = int | bool | str | None | tuple[int, int] | list["Value"] | dict[str, tuple[int, "Value"]]
+Value: TypeAlias = (
+    int
+    | bool
+    | str
+    | bytes
+    | datetime
+    | None
+    | tuple[int, int]
+    | tuple[int, int, int]
+    | list["Value"]
+    | dict[str, tuple[int, "Value"]]
+)
 
 
 def _read(stream, size):
@@ -28,6 +40,17 @@ def _value(stream, tag, raw):
         return raw == b"\x01"
     if tag == 0x33:
         return struct.unpack("!ii", raw)
+    if tag == 0x30:
+        return raw
+    if tag == 0x31:
+        assert len(raw) == 11 and raw[8] in b"+-"
+        offset = timedelta(hours=raw[9], minutes=raw[10])
+        zone = timezone(offset if raw[8] == ord("+") else -offset)
+        return datetime(
+            int.from_bytes(raw[:2], "big"), raw[2], raw[3], raw[4], raw[5], raw[6], raw[7] * 100000, tzinfo=zone
+        )
+    if tag == 0x32:
+        return struct.unpack("!iiB", raw)
     if tag == 0x34:
         assert raw == b""
         return _collection(stream)

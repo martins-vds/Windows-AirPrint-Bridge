@@ -26,9 +26,12 @@ def print_device(printer_system, monkeypatch):
         monkeypatch.setattr(win32gui, name, method, raising=False)
     monkeypatch.setattr(win32print, "StartDoc", backend.StartDoc, raising=False)
     monkeypatch.setattr(ImageWin, "Dib", backend.dib)
-    yield spooler, backend, com, config
-    assert com.references == 0
-    assert all(device.deleted for device in backend.devices.values())
+    try:
+        yield spooler, backend, com, config
+        assert com.references == 0
+        assert all(device.deleted for device in backend.devices.values())
+    finally:
+        backend.close()
 
 
 def make_pdf(path, colors=((1, 0, 0),), size=(144, 216)):
@@ -55,6 +58,23 @@ def test_manual_pdf_command_uses_the_resource_managed_print_path(print_device, t
         assert device.jobs[0].state == "queued"
         assert device.jobs[0].page_colors == [(255, 0, 0)]
         assert "spooled" in capsys.readouterr().out.casefold()
+
+
+@pytest.mark.parametrize("sides,expected_duplex", [(None, 2), ("one-sided", 1), ("two-sided-long-edge", None)])
+def test_direct_printing_only_changes_the_driver_sides_when_explicitly_requested(
+    print_device, tmp_path, sides, expected_duplex
+):
+    windows, gdi, _, _ = print_device
+    windows.printers["Canon"].Duplex = 2
+    path = make_pdf(tmp_path / "sides.pdf")
+    if expected_duplex is None:
+        with pytest.raises(ValueError, match="one-sided"):
+            bridge.spool_to_printer(path, "Canon", sides=sides)
+        assert not gdi.jobs
+    else:
+        bridge.spool_to_printer(path, "Canon", sides=sides)
+        assert gdi.jobs[0].sheets == 1
+        assert windows.jobs[gdi.jobs[0].identifier]["pDevMode"].Duplex == expected_duplex
 
 
 def test_software_copies_are_collated_without_driver_multiplication(print_device, tmp_path, caplog):

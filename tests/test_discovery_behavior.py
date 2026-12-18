@@ -11,6 +11,7 @@ from tests.network_fakes import OfflineSocket
 
 PRIMARY = "_ipp._tcp.local."
 SUBTYPE = "_universal._sub._ipp._tcp.local."
+EVERYWHERE = "_print._sub._ipp._tcp.local."
 
 
 @pytest.mark.parametrize("color", [False, True])
@@ -20,7 +21,7 @@ def test_primary_and_airprint_subtype_describe_same_printer(printer_system, monk
     discovery = Discovery()
     advertiser = MDNSAdvertiser("Canon", "192.0.2.10", 1631, zeroconf_factory=discovery)
     advertiser.register()
-    assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE}
+    assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE, EVERYWHERE}
     for info in discovery.services:
         assert info.name == "Canon (workstation)._ipp._tcp.local."
         assert info.server == "workstation.local."
@@ -84,7 +85,7 @@ def test_non_ascii_names_fit_dns_byte_limits_without_splitting_utf8(printer_syst
     advertiser = MDNSAdvertiser(name, "192.0.2.10", zeroconf_factory=discovery)
     advertiser.register()
     try:
-        assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE}
+        assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE, EVERYWHERE}
         for info in discovery.services:
             instance = info.name.removesuffix("." + PRIMARY)
             host = info.server.removesuffix(".local.")
@@ -114,7 +115,7 @@ def test_subtype_failure_keeps_primary_discoverable_and_is_reported(printer_syst
     discovery.fail_register.add(SUBTYPE)
     advertiser = MDNSAdvertiser("Canon", "192.0.2.10", zeroconf_factory=discovery)
     advertiser.register()
-    assert [info.type for info in discovery.services] == [PRIMARY]
+    assert {info.type for info in discovery.services} == {PRIMARY, EVERYWHERE}
     assert "failed to register optional airprint subtype" in caplog.text.casefold()
     advertiser.unregister()
     assert all(connection.closed for connection in discovery.connections)
@@ -144,7 +145,7 @@ def test_duplicate_registration_is_rejected_without_losing_existing_services(pri
     advertiser.register()
     with pytest.raises(RuntimeError, match="already registered"):
         advertiser.register()
-    assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE}
+    assert {info.type for info in discovery.services} == {PRIMARY, SUBTYPE, EVERYWHERE}
     advertiser.unregister()
     advertiser.register()
     advertiser.unregister()

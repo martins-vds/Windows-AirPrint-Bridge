@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import html
+import re
+import ssl
+from datetime import timezone
+from email.message import Message
+from email.utils import formatdate, parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler
 from io import BufferedIOBase
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 from .ipp import (
     build_ipp_response,
@@ -14,6 +20,7 @@ from .ipp import (
 from .jobs import DocumentSpooler
 from .limits import ResourceLimitExceeded, check_budget
 from .operations import process_ipp
+from .resources import printer_icon
 from .server import ThreadedIPPServer as ThreadedIPPServer
 from .settings import (
     IPP_OP_PRINT_JOB,
@@ -72,6 +79,33 @@ def _read_chunked(stream: BufferedIOBase, maximum: int) -> bytes:
             raise ValueError("Invalid HTTP chunk terminator")
 
 
+def _valid_host(value: str) -> bool:
+    if re.search(r"^$|[\s/@?#\\]|:$", value):
+        return False
+    try:
+        parsed = urlsplit("//" + value)
+        return parsed.hostname is not None and parsed.port != 0
+    except ValueError:
+        return False
+
+
+def _valid_request_host(headers: Message[str, str]) -> bool:
+    hosts = headers.get_all("Host", [])
+    return len(hosts) == 1 and _valid_host(hosts[0])
+
+
+def _unmodified(value: str | None, modified: int) -> bool:
+    if value is None:
+        return False
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return date.timestamp() >= modified
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
 class IPPRequestHandler(BaseHTTPRequestHandler):
     server: ThreadedIPPServer
     printer_name: str = ""
@@ -81,6 +115,53 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args: object) -> None:
         logger.info("HTTP  %s  %s", self.address_string(), fmt % args)
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        return self._validate_request_headers()
+
+    def _validate_request_headers(self) -> bool:
+        if not self.headers.get_all("Host", []) and self.request_version == "HTTP/1.0":
+            return True
+        if _valid_request_host(self.headers):
+            return self._negotiate_tls()
+        logger.warning("HTTP request from %s has a missing or invalid Host", self.client_address)
+        self.send_error(400, "A single valid Host header is required")
+        return False
+
+    def _tls_upgrade_requested(self) -> bool:
+        if isinstance(self.connection, ssl.SSLSocket):
+            return False
+        connection = {value.strip().lower() for value in self.headers.get("Connection", "").split(",")}
+        protocols = {value.strip().lower() for value in self.headers.get("Upgrade", "").split(",")}
+        return "upgrade" in connection and "tls/1.0" in protocols
+
+    def _negotiate_tls(self) -> bool:
+        if not self._tls_upgrade_requested():
+            return True
+        if self.server.tls_context is None:
+            self.send_error(501, "TLS upgrade is unavailable")
+            return False
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Upgrade", "TLS/1.0, HTTP/1.1")
+        self.end_headers()
+        self.wfile.flush()
+        self.rfile.close()
+        self.wfile.close()
+        self.connection = self.server.upgrade_connection(self.connection)
+        self.request = self.connection
+        self.connection.do_handshake()
+        self.rfile = self.connection.makefile("rb")
+        self.wfile = self.connection.makefile("wb")
+        return True
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(200)
+        self.send_header("Allow", "GET, POST, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _read_body(self) -> bytes:
         maximum = self.server.limits.max_request_bytes
@@ -110,12 +191,18 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
             return
         raw, (_, operation, request_id, major, minor) = request
         logger.info("IPP %d.%d operation=0x%04X request-id=%d", major, minor, operation, request_id)
-        if operation == IPP_OP_PRINT_JOB:
+        if operation in (IPP_OP_PRINT_JOB, 6, 0x3B):
             self._handle_print_job(raw, request_id, major, minor)
             return
         self._process(raw)
 
     def do_GET(self) -> None:
+        modified = self.server.started_at
+        if _unmodified(self.headers.get("If-Modified-Since"), modified):
+            self.send_response(304)
+            self.send_header("Last-Modified", formatdate(modified, usegmt=True))
+            self.end_headers()
+            return
         safe_name = html.escape(self.printer_name)
         body = (
             "<html><body>"
@@ -125,8 +212,12 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
             "</body></html>"
         ).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        content_type = "text/html; charset=utf-8"
+        if urlsplit(self.path).path == "/icon.png":
+            body, content_type = printer_icon(), "image/png"
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", formatdate(modified, usegmt=True))
         self.end_headers()
         self.wfile.write(body)
 
@@ -143,12 +234,23 @@ class IPPRequestHandler(BaseHTTPRequestHandler):
 
     def _process(self, raw: bytes) -> None:
         self._send_raw_ipp(
-            process_ipp(raw, self.printer_name, self.host_ip, self.server.jobs, self.spooler, self.server.limits)
+            process_ipp(
+                raw,
+                self.printer_name,
+                self.host_ip,
+                self.server.jobs,
+                self.spooler,
+                self.server.limits,
+                secure=isinstance(self.connection, ssl.SSLSocket),
+                tls_enabled=self.server.tls_context is not None,
+                port=self.server.server_port,
+            )
         )
 
     def _send_raw_ipp(self, data: bytes) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "application/ipp")
+        self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

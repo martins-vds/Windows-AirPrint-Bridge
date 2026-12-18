@@ -36,7 +36,7 @@ def test_lost_native_history_is_unknown_and_explained_without_cancelling_a_recyc
         assert missing[2]["job-state"] == (0x12, [None])
         assert missing[2]["job-state-reasons"] == (0x12, [None])
         rejected, _ = response_groups(_post(address, packet(8, operation_attributes=(("job-id", identifier, 0x21),))))
-        assert rejected[2] == 0x0405
+        assert rejected[2] == 0x0404
         if disposition == "reused":
             assert windows.jobs[native_id]["pDocument"] == "Unrelated invoice"
     words = ("Canon", "reus", "unrelated") if disposition == "reused" else ("disappeared", "unknown")

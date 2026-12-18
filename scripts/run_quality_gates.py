@@ -1,4 +1,4 @@
-"""Enforce whole-production CRAP <= 5 and mutation score >= 98 percent."""
+"""Enforce deterministic concurrency, whole-production CRAP, and mutation gates."""
 
 from __future__ import annotations
 
@@ -6,8 +6,12 @@ import argparse
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict
 
@@ -109,7 +113,7 @@ def validate_mutation_scope(root: Path, files: list[str], config: dict) -> None:
 
 
 def run_tests(root: Path, output: Path) -> None:
-    environment = {**os.environ, "COVERAGE_FILE": str(output / "coverage")}
+    environment = {**os.environ, "COVERAGE_FILE": str(output / ".coverage")}
     subprocess.run(
         [
             sys.executable,
@@ -123,6 +127,33 @@ def run_tests(root: Path, output: Path) -> None:
         env=environment,
         check=True,
     )
+
+
+def concurrency_gate(root: Path, output: Path) -> None:
+    report = output / "concurrency.xml"
+    report.unlink(missing_ok=True)
+    if sys.platform != "linux":
+        raise RuntimeError("The Frontrun I/O suite requires Linux; run it in WSL or Linux CI")
+    if sys.version_info < (3, 14):
+        raise RuntimeError("Frontrun 0.8.0 SQL exploration requires Python 3.14; use uv sync --locked --python 3.14")
+    subprocess.run(
+        [
+            str(Path(sys.executable).with_name("frontrun")),
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+            "-s",
+            "tests/concurrency.py",
+            f"--junitxml={report}",
+        ],
+        cwd=root,
+        check=True,
+    )
+    cases = list(ET.parse(report).getroot().iter("testcase"))
+    if not cases or any(case.find("skipped") is not None for case in cases):
+        raise RuntimeError("The concurrency gate requires executed tests; empty or skipped results cannot pass")
+    print(f"Concurrency gate: {len(cases)} tests passed without skips")
 
 
 def crap_gate(root: Path, output: Path, files: list[str], maximum: float) -> bool:
@@ -151,18 +182,53 @@ def crap_gate(root: Path, output: Path, files: list[str], maximum: float) -> boo
     return passed
 
 
+def clean_mutation_caches(root: Path) -> None:
+    caches = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+    for name in caches:
+        path = root / name
+        if path.is_dir() and not path.is_symlink() and not path.is_junction():
+            shutil.rmtree(path)
+    for name in ("airprint", "tools", "tests", "scripts", "mutants"):
+        directory = root / name
+        if directory.is_symlink() or directory.is_junction():
+            continue
+        for parent, directories, _ in os.walk(directory, followlinks=False):
+            for child in list(directories):
+                path = Path(parent) / child
+                if path.is_symlink() or path.is_junction():
+                    directories.remove(child)
+                elif child in caches:
+                    shutil.rmtree(path)
+                    directories.remove(child)
+
+
+@contextmanager
+def mutation_environment(root: Path) -> Iterator[dict[str, str]]:
+    try:
+        clean_mutation_caches(root)
+        yield {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    finally:
+        clean_mutation_caches(root)
+
+
 def mutation_gate(root: Path, output: Path, minimum: float) -> bool:
     if sys.platform == "win32":
         raise RuntimeError("Mutmut requires fork support; use WSL or Linux CI")
+    with mutation_environment(root) as environment:
+        return _mutation_gate(root, output, minimum, environment)
+
+
+def _mutation_gate(root: Path, output: Path, minimum: float, environment: dict[str, str]) -> bool:
     stats = root / "mutants" / "mutmut-cicd-stats.json"
     stats.unlink(missing_ok=True)
     subprocess.run(
         [sys.executable, "-m", "scripts.limited_process", "-m", "mutmut", "run", "--max-children", "2"],
         cwd=root,
+        env=environment,
         check=True,
     )
-    subprocess.run([sys.executable, "-m", "mutmut", "results"], cwd=root, check=True)
-    subprocess.run([sys.executable, "-m", "mutmut", "export-cicd-stats"], cwd=root, check=True)
+    subprocess.run([sys.executable, "-m", "mutmut", "results"], cwd=root, env=environment, check=True)
+    subprocess.run([sys.executable, "-m", "mutmut", "export-cicd-stats"], cwd=root, env=environment, check=True)
     data = json.loads(stats.read_text(encoding="utf-8"))
     raw_score = mutation_score(data)
     survivors = survivor_diffs(root)
@@ -190,17 +256,20 @@ def mutation_gate(root: Path, output: Path, minimum: float) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tool", choices=("all", "crap", "mutation"), default="all")
+    parser.add_argument("--tool", choices=("all", "concurrency", "crap", "mutation"), default="all")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / ".static-analysis")
     args = parser.parse_args()
     root = ROOT
-    output = root / ".static-analysis"
-    output.mkdir(exist_ok=True)
+    output = args.output_dir.resolve()
+    output.mkdir(parents=True, exist_ok=True)
     config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]
     files = production_files(root)
     if not files:
         raise RuntimeError("No production Python sources found")
     validate_mutation_scope(root, files, config["mutmut"])
     limits = config["quality-gates"]
+    if args.tool in ("all", "concurrency"):
+        concurrency_gate(root, output)
     if args.tool in ("all", "crap") and not crap_gate(root, output, files, limits["max-crap"]):
         return 1
     if args.tool == "mutation":

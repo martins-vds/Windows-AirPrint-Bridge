@@ -6,11 +6,14 @@ import winreg
 import pytest
 import pywintypes
 import win32con
+import win32gui
 import win32print
+import win32ui
 import zeroconf
 
 from airprint import settings
 from tests.discovery_fakes import Discovery
+from tests.gdi_fakes import GDI
 from tests.network_fakes import OfflineSocket
 from tests.windows_fakes import CONSTANTS, DevMode, Registry, Spooler, WindowsError
 
@@ -27,6 +30,10 @@ def offline_network(monkeypatch):
 @pytest.fixture
 def printer_system(monkeypatch, tmp_path):
     spooler = Spooler()
+    geometry = GDI(spooler)
+    for module, replacement in ((win32gui, geometry.gui), (win32ui, geometry.ui)):
+        for name, value in vars(replacement).items():
+            monkeypatch.setattr(module, name, value, raising=False)
     registry = Registry()
     for name in (
         "PRINTER_ENUM_LOCAL",
@@ -52,6 +59,9 @@ def printer_system(monkeypatch, tmp_path):
     config = tmp_path / "config.json"
     config.write_text("{}")
     monkeypatch.setattr(settings, "CONFIG_FILE", config)
-    yield spooler, registry, config
-    assert spooler.handles == {}
-    assert registry.open_keys == set()
+    try:
+        yield spooler, registry, config
+        assert spooler.handles == {}
+        assert registry.open_keys == set()
+    finally:
+        geometry.close()

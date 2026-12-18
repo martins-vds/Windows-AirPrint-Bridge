@@ -23,9 +23,26 @@ from tests.test_ipp_behavior import endpoint as endpoint
 from tests.test_ipp_behavior import pdf_document as pdf_document
 from tests.test_ipp_behavior import request_finished as request_finished
 from tests.test_printing_behavior import print_device as print_device
+from tests.test_raster_behavior import raster_file
 from tests.windows_fakes import WindowsError
 
 PRINTER_URI = "ipp://127.0.0.1:631/ipp/print"
+
+
+@pytest.mark.parametrize("kind,mime", [("URF", "image/urf"), ("PWG", "image/pwg-raster")])
+def test_incomplete_raster_documents_are_rejected_without_printing_their_valid_prefix(
+    running_bridge, print_device, kind, mime
+):
+    _, gdi, _, _ = print_device
+    first = raster_file(kind, count=2)
+    last = raster_file(kind, body=b"")
+    data = first + last[12 if kind == "URF" else 4 :]
+    with running_bridge() as address:
+        header, _ = response_groups(
+            _post(address, packet(2, operation_attributes=(("document-format", mime, 0x49),), document=data))
+        )
+        assert header[2] == 0x0411
+        assert not gdi.jobs
 
 
 def attribute(name, value, tag):
@@ -111,14 +128,16 @@ def test_printer_status_changes_when_windows_reports_a_busy_queue(endpoint, prin
 @pytest.fixture
 def running_bridge(print_device, tmp_path):
     @contextmanager
-    def run(*, path=None, limits=None, clock=time.time):
+    def run(*, path=None, limits=None, clock=time.time, tls_context=None, port=0):
         class Handler(bridge.IPPRequestHandler):
             printer_name = "Canon"
             host_ip = "127.0.0.1"
 
         budgets = limits or ResourceLimits()
         jobs = JobRegistry(path or tmp_path / "jobs.sqlite3", budgets, clock=clock)
-        server = bridge.ThreadedIPPServer(("127.0.0.1", 0), Handler, jobs=jobs, limits=budgets)
+        server = bridge.ThreadedIPPServer(
+            ("127.0.0.1", port), Handler, jobs=jobs, limits=budgets, tls_context=tls_context
+        )
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         try:
@@ -128,6 +147,7 @@ def running_bridge(print_device, tmp_path):
             server.server_close()
             thread.join(timeout=3)
             assert not thread.is_alive()
+            jobs.close()
 
     return run
 
@@ -237,7 +257,7 @@ def test_cancellation_deletes_only_the_mapped_windows_job(running_bridge, print_
         _, cancelled = _job(address, identifier)
         assert cancelled[2]["job-state"] == (0x23, [7])
         repeated, _ = response_groups(_post(address, packet(8, operation_attributes=(("job-id", identifier, 0x21),))))
-        assert repeated[2] == 0x0405
+        assert repeated[2] == 0x0404
 
 
 def test_job_uri_targets_the_same_job_after_the_request_id_changes(running_bridge, pdf_document):
@@ -266,7 +286,7 @@ def test_a_recycled_windows_identifier_cannot_cancel_another_applications_job(
         windows.next_job = native_id
         unrelated = windows.queue_job("Canon", "Unrelated document")
         header, _ = response_groups(_post(address, packet(8, operation_attributes=(("job-id", identifier, 0x21),))))
-        assert header[2] == 0x0405
+        assert header[2] == 0x0404
         assert windows.jobs[unrelated]["pDocument"] == "Unrelated document"
 
 
@@ -297,6 +317,8 @@ def test_get_jobs_lists_distinct_jobs_and_applies_owner_state_and_limit_filters(
                         ("my-jobs", True, 0x22),
                         ("requesting-user-name", "alice", 0x42),
                         ("limit", 1, 0x21),
+                        ("requested-attributes", "job-originating-user-name", 0x44),
+                        ("", "job-id", 0x44),
                     ),
                 ),
             )
@@ -503,7 +525,7 @@ def test_invalid_operation_attributes_are_not_silently_accepted(endpoint, operat
     "uri,status",
     [
         ("ipp://localhost/other-printer", 0x0406),
-        ("ipps://localhost/ipp/print", 0x040C),
+        ("https://localhost/ipp/print", 0x040C),
         ("ipp://localhost:invalid/ipp/print", 0x0400),
         ("ipp://localhost/ipp/print?printer=other", 0x0400),
     ],
@@ -698,7 +720,12 @@ def test_corrupt_documents_are_client_format_errors_not_printer_failures(running
         assert header[2] == 0x0411
         assert not windows.jobs
         _, groups = response_sequence(
-            _post(address, packet(10, operation_attributes=(("which-jobs", "completed", 0x44),)))
+            _post(
+                address,
+                packet(
+                    10, operation_attributes=(("which-jobs", "completed", 0x44), ("requested-attributes", "all", 0x44))
+                ),
+            )
         )
         failed = [group for tag, group in groups if tag == 2]
         assert len(failed) == 1

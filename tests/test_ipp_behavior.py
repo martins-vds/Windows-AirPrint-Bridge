@@ -462,7 +462,7 @@ def test_get_printer_attributes_operation_uses_the_configured_printer(endpoint, 
     header, groups = response_groups(_post(endpoint, client_packet(11, version=version, request_id=19)))
     assert header == (*version, 0, 19)
     assert groups[4]["printer-name"] == (0x42, ['<Canon & "Office">'])
-    assert groups[4]["printer-uri-supported"] == (0x45, ["ipp://127.0.0.1:631/ipp/print"])
+    assert groups[4]["printer-uri-supported"] == (0x45, [f"ipp://{endpoint[0]}:{endpoint[1]}/ipp/print"])
 
 
 def _raw_http(endpoint, body, headers=b"Transfer-Encoding: chunked\r\n"):

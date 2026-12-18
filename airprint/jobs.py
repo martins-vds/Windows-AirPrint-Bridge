@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 import pymupdf
 from PIL import Image, UnidentifiedImageError
@@ -21,6 +22,16 @@ from .settings import logger
 class InvalidDocument(ValueError):
     """The submitted document cannot be decoded."""
 
+    reason = "document-format-error"
+
+
+class DocumentPasswordError(InvalidDocument):
+    reason = "document-password-error"
+
+
+class DocumentPermissionError(InvalidDocument):
+    reason = "document-permission-error"
+
 
 class JobCancelled(Exception):
     """Cancellation was acknowledged by the document producer."""
@@ -31,10 +42,16 @@ class JobProgress:
     document_name: str
     started: Callable[[int], None]
     cancelled: threading.Event
+    planned: Callable[[int], None] | None = None
 
     def check(self) -> None:
         if self.cancelled.is_set():
             raise JobCancelled("Print job cancelled")
+
+    def plan(self, impressions: int) -> None:
+        self.check()
+        if self.planned is not None:
+            self.planned(impressions)
 
 
 class DocumentSpooler(Protocol):
@@ -43,15 +60,55 @@ class DocumentSpooler(Protocol):
         file_path: str,
         printer_name: str,
         *,
-        media_size_mm: tuple[float, float] | None,
-        copies: int,
-        color_mode: str | None,
-        orientation_requested: int | None,
-        job_name: str | None,
+        options: JobOptions,
         progress: JobProgress | None,
-        sides: str | None,
-    ) -> int:
+        document_password: bytes | None,
+    ) -> int | None:
         pass
+
+
+class _SavedOverride(TypedDict):
+    pages: list[list[int]]
+    color_mode: str
+    document_numbers: list[list[int]]
+
+
+class _SavedDocument(TypedDict, total=False):
+    page_ranges: list[list[int]]
+    overrides: list[_SavedOverride]
+
+
+@dataclass(frozen=True)
+class PageOverride:
+    pages: tuple[tuple[int, int], ...]
+    color_mode: str
+    document_numbers: tuple[tuple[int, int], ...] = ((1, 1),)
+
+    def applies(self, document: int, page: int) -> bool:
+        return any(low <= document <= high for low, high in self.document_numbers) and any(
+            low <= page <= high for low, high in self.pages
+        )
+
+    @classmethod
+    def restore(cls, saved: _SavedOverride) -> PageOverride:
+        return cls(
+            tuple((low, high) for low, high in saved["pages"]),
+            saved["color_mode"],
+            tuple((low, high) for low, high in saved["document_numbers"]),
+        )
+
+
+@dataclass(frozen=True)
+class DocumentOptions:
+    page_ranges: tuple[tuple[int, int], ...] = ()
+    overrides: tuple[PageOverride, ...] = ()
+
+    @classmethod
+    def restore(cls, saved: _SavedDocument) -> DocumentOptions:
+        return cls(
+            tuple((low, high) for low, high in saved.get("page_ranges", ())),
+            tuple(PageOverride.restore(override) for override in saved.get("overrides", ())),
+        )
 
 
 @dataclass(frozen=True)
@@ -62,6 +119,25 @@ class JobOptions:
     orientation_requested: int | None
     job_name: str | None
     sides: str | None = None
+    resolution: tuple[int, int] | None = None
+    media_source: int | None = None
+    media_type: int | None = None
+    document: DocumentOptions = DocumentOptions()
+    accepted_template: str = ""
+
+    def serialize(self, *, maximum: int) -> str:
+        saved = json.dumps(asdict(self), ensure_ascii=True)
+        check_budget(len(saved), maximum, "Job metadata")
+        return saved
+
+    @classmethod
+    def restore(cls, saved: str) -> JobOptions:
+        values = json.loads(saved)
+        for name in ("media_size_mm", "resolution"):
+            value = values[name]
+            values[name] = tuple(value) if value is not None else None
+        values["document"] = DocumentOptions.restore(values.get("document", {}))
+        return cls(**values)
 
 
 def _remove_document(path: str) -> None:
@@ -116,16 +192,13 @@ def spool_job(
     limits: ResourceLimits | None = None,
     progress: JobProgress | None = None,
     options: JobOptions,
+    document_password: bytes | None = None,
 ) -> None:
     with _document_file(document, limits or ResourceLimits()) as path:
         spool(
             path,
             printer_name,
-            media_size_mm=options.media_size_mm,
-            copies=options.copies,
-            color_mode=options.color_mode,
-            orientation_requested=options.orientation_requested,
-            job_name=progress.document_name if progress else options.job_name,
+            options=replace(options, job_name=progress.document_name) if progress else options,
             progress=progress,
-            sides=options.sides,
+            document_password=document_password,
         )

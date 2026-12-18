@@ -9,9 +9,10 @@ import pymupdf
 import win32con
 import win32gui
 import win32print
+from pymupdf.mupdf import PDF_PERM_PRINT
 
 from .ipp import IPP_MEDIA_SIZES
-from .jobs import JobCancelled, JobOptions, JobProgress
+from .jobs import DocumentPasswordError, DocumentPermissionError, JobCancelled, JobOptions, JobProgress
 from .printers import (
     _STANDARD_FORM_NAMES,
     _get_printer_devmode,
@@ -87,18 +88,40 @@ def _desired_color(printer: str, color_mode: str | None) -> int | None:
     return modes.get(color_mode)
 
 
-def _apply_devmode(
-    devmode, printer: str, media: tuple[float, float] | None, options: JobOptions, landscape: bool
-) -> None:
+def _set_job_settings(devmode, options: JobOptions) -> None:
     devmode.Copies = 1
     devmode.Fields |= win32con.DM_COPIES
+    if options.resolution is not None:
+        devmode.PrintQuality, devmode.YResolution = options.resolution
+        devmode.Fields |= win32con.DM_PRINTQUALITY | win32con.DM_YRESOLUTION
+    if options.media_source is not None:
+        devmode.DefaultSource = options.media_source
+        devmode.Fields |= win32con.DM_DEFAULTSOURCE
+    if options.media_type is not None:
+        devmode.MediaType = options.media_type
+        devmode.Fields |= win32con.DM_MEDIATYPE
     if options.sides == "one-sided":
         devmode.Duplex = win32con.DMDUP_SIMPLEX
         devmode.Fields |= win32con.DM_DUPLEX
-    color = _desired_color(printer, options.color_mode)
+
+
+def _set_color(devmode, printer: str, options: JobOptions) -> None:
+    mode = (
+        "color"
+        if any(override.color_mode == "color" for override in options.document.overrides)
+        else options.color_mode
+    )
+    color = _desired_color(printer, mode)
     if color is not None:
         devmode.Color = color
         devmode.Fields |= win32con.DM_COLOR
+
+
+def _apply_devmode(
+    devmode, printer: str, media: tuple[float, float] | None, options: JobOptions, landscape: bool
+) -> None:
+    _set_job_settings(devmode, options)
+    _set_color(devmode, printer, options)
     devmode.Orientation = win32con.DMORIENT_LANDSCAPE if landscape else win32con.DMORIENT_PORTRAIT
     devmode.Fields |= win32con.DM_ORIENTATION
     if media is not None:
@@ -237,11 +260,54 @@ def _print_copies(
     settings: RenderSettings,
     options: JobOptions,
     progress: JobProgress | None,
+    pages: tuple[int, ...],
 ) -> None:
-    monochrome = options.color_mode in _MONOCHROME_MODES
     for _ in range(options.copies):
-        for index in _page_order(len(document), settings.reverse_page_order):
+        for position in _page_order(len(pages), settings.reverse_page_order):
+            index = pages[position]
+            monochrome = _page_color(options, index + 1) in _MONOCHROME_MODES
             _print_page(document[index], device, dpi, area, settings, monochrome, progress)
+
+
+def _page_color(options: JobOptions, number: int) -> str | None:
+    mode = options.color_mode
+    for override in options.document.overrides:
+        if override.applies(1, number):
+            mode = override.color_mode
+    return mode
+
+
+def _selected_pages(count: int, options: JobOptions) -> tuple[int, ...]:
+    if not options.document.page_ranges:
+        return tuple(range(count))
+    return tuple(index for low, high in options.document.page_ranges for index in range(low - 1, min(high, count)))
+
+
+def _authenticate_document(document: pymupdf.Document, password: bytes | None) -> int:
+    try:
+        secret = (password or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        raise DocumentPasswordError("The PDF could not be unlocked") from None
+    authenticated = document.authenticate(secret)
+    if not authenticated:
+        raise DocumentPasswordError("The PDF could not be unlocked")
+    return authenticated
+
+
+def _document_authorization(document: pymupdf.Document, password: bytes | None) -> int:
+    if document.needs_pass:
+        return _authenticate_document(document, password)
+    if password is None:
+        return 0
+    if document.permissions & PDF_PERM_PRINT:
+        return 0
+    return _authenticate_document(document, password)
+
+
+def _unlock_document(document: pymupdf.Document, password: bytes | None) -> None:
+    authenticated = _document_authorization(document, password)
+    if not (authenticated & 4 or document.permissions & PDF_PERM_PRINT):
+        raise DocumentPermissionError("The PDF does not permit printing")
 
 
 def _document_title(path: str, job_name: str | None) -> str:
@@ -256,16 +322,21 @@ def _queue_document(
     landscape: bool,
     path: str,
     progress: JobProgress | None,
-) -> int:
+) -> int | None:
     dpi, area = _printer_geometry(device)
+    pages = _selected_pages(len(document), options)
     prepare_pages(document, area, options.orientation_requested, settings.auto_rotate_to_fit, landscape)
+    if progress:
+        progress.plan(len(pages) * options.copies)
+    if not pages:
+        return None
     try:
         _check_cancelled(progress)
         with _document_job(device, _document_title(path, options.job_name)) as identifier:
             if progress:
                 progress.started(identifier)
                 progress.check()
-            _print_copies(document, device, dpi, area, settings, options, progress)
+            _print_copies(document, device, dpi, area, settings, options, progress, pages)
             _check_cancelled(progress)
     except Exception:
         _check_cancelled(progress)
@@ -285,7 +356,12 @@ def _spool_options(
     if sides not in (None, "one-sided"):
         raise ValueError("Only one-sided printing can be explicitly selected")
     return JobOptions(
-        media_size_mm, max(1, min(99, int(copies))), normalized_color, orientation_requested, job_name, sides
+        media_size_mm,
+        max(1, min(99, int(copies))),
+        normalized_color,
+        orientation_requested,
+        job_name,
+        sides,
     )
 
 
@@ -299,12 +375,18 @@ def spool_to_printer(
     job_name: str | None = None,
     progress: JobProgress | None = None,
     sides: str | None = None,
-) -> int:
+    *,
+    options: JobOptions | None = None,
+    document_password: bytes | None = None,
+) -> int | None:
     """Rasterize and queue a collated document, releasing all acquired Windows resources."""
-    options = _spool_options(media_size_mm, copies, color_mode, orientation_requested, job_name, sides)
+    options = options or _spool_options(media_size_mm, copies, color_mode, orientation_requested, job_name, sides)
+    media_size_mm = options.media_size_mm
+    orientation_requested = options.orientation_requested
     try:
         settings = RenderSettings.from_config(load_config())
         with _com_apartment(), pymupdf.open(file_path) as document:
+            _unlock_document(document, document_password)
             detected_media, document_landscape = document_geometry(document)
             if media_size_mm is None:
                 media_size_mm = detected_media
@@ -313,7 +395,7 @@ def spool_to_printer(
             )
             with printer_handle(printer_name) as handle:
                 devmode = _configure_devmode(handle, printer_name, media_size_mm, options, landscape)
-                with _printer_dc(printer_name, devmode, require_settings=sides is not None) as device:
+                with _printer_dc(printer_name, devmode, require_settings=options.sides is not None) as device:
                     identifier = _queue_document(document, device, settings, options, landscape, file_path, progress)
         logger.info("Document successfully spooled to %s", printer_name)
         return identifier

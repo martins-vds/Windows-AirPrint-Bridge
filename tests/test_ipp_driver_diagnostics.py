@@ -137,7 +137,7 @@ def test_uncancellable_native_jobs_are_identified_in_the_rejection_diagnostic(
         rejected, _ = response_groups(
             _post(address, packet(8, request_id=8642, operation_attributes=(("job-id", identifier, 0x21),)))
         )
-        assert rejected[2] == 0x0405
+        assert rejected[2] == 0x0404
     assert any(
         "8642" in record.getMessage()
         and "cancel" in record.getMessage().casefold()

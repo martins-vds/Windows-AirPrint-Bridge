@@ -16,10 +16,12 @@ def check_budget(size: int, maximum: int, resource: str) -> None:
         raise ResourceLimitExceeded(f"{resource} exceeds the {maximum} byte limit ({size} bytes)")
 
 
-def _positive_integer(config: Mapping[str, object], name: str, default: int) -> int:
+def _positive_integer(config: Mapping[str, object], name: str, default: int, *, maximum: int | None = None) -> int:
     value = config.get(name, default)
     if type(value) is not int or value <= 0:
         raise ValueError(f"{name} must be a positive integer; got {value!r}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must not exceed {maximum}; got {value!r}")
     return value
 
 
@@ -41,7 +43,10 @@ class ResourceLimits:
     log_max_bytes: int = 5 * 1024**2
     log_backup_count: int = 3
     max_tracked_jobs: int = 1024
+    max_job_metadata_bytes: int = 64 * 1024
     finished_retention_minutes: int = 10
+    max_staged_bytes: int = 128 * 1024**2
+    multi_operation_timeout_seconds: int = 60
 
     @classmethod
     def from_config(cls, config: Mapping[str, object]) -> ResourceLimits:
@@ -54,7 +59,12 @@ class ResourceLimits:
             log_max_bytes=_positive_integer(config, "log_max_bytes", defaults.log_max_bytes),
             log_backup_count=_positive_integer(config, "log_backup_count", defaults.log_backup_count),
             max_tracked_jobs=_positive_integer(config, "max_tracked_jobs", defaults.max_tracked_jobs),
+            max_job_metadata_bytes=_positive_integer(config, "max_job_metadata_bytes", defaults.max_job_metadata_bytes),
             finished_retention_minutes=_positive_integer(
                 config, "finished_retention_minutes", defaults.finished_retention_minutes
+            ),
+            max_staged_bytes=_positive_integer(config, "max_staged_bytes", defaults.max_staged_bytes),
+            multi_operation_timeout_seconds=_positive_integer(
+                config, "multi_operation_timeout_seconds", defaults.multi_operation_timeout_seconds, maximum=2**31 - 1
             ),
         )

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pywintypes
 import win32con
 import win32print
 
 from .ipp import IPP_MEDIA_SIZES
 from .printers import _paper_sizes_match, printer_handle
 from .settings import logger
+
+MEDIA_MARGIN_NAMES = ("media-bottom-margin", "media-left-margin", "media-right-margin", "media-top-margin")
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,13 @@ class PrinterProfile:
     reasons: tuple[str, ...]
     queued: int
     accepting: bool
+    resolutions: tuple[tuple[int, int], ...]
+    default_resolution: tuple[int, int]
+    printer: str
+    sources: dict[str, int]
+    media_types: dict[str, int]
+    pages_per_minute: int | None = None
+    pages_per_minute_color: int | None = None
 
 
 _PRINTER_ERRORS = (
@@ -84,6 +94,77 @@ def _media(printer: str, devmode) -> tuple[dict[str, tuple[float, float]], str |
     return media, default
 
 
+def _default_choice(printer: str, capability: int, names: dict[int, str], selected: int, prefix: str) -> dict[str, int]:
+    values = _paper_values(printer, capability, prefix)
+    chosen = selected if selected in values else values[0]
+    if selected not in values:
+        logger.warning("Driver default %s was not identified; selecting supported value %s", prefix, chosen)
+    return {names.get(chosen, f"win32-{prefix}-{chosen}"): chosen}
+
+
+def _resolutions(printer: str, devmode) -> tuple[tuple[tuple[int, int], ...], tuple[int, int]]:
+    values = tuple(
+        (value["xdpi"], value["ydpi"]) for value in _paper_values(printer, win32con.DC_ENUMRESOLUTIONS, "resolutions")
+    )
+    if any(min(value) <= 0 for value in values):
+        raise OSError("Windows reported invalid printer resolutions")
+    selected = getattr(devmode, "PrintQuality", 0), getattr(devmode, "YResolution", 0)
+    if selected not in values:
+        logger.warning("Driver default resolution was not identified; selecting supported value %s", values[0])
+        selected = values[0]
+    return values, selected
+
+
+def _print_rate(printer: str, devmode, color: int) -> int | None:
+    if devmode is None:
+        logger.info("The driver does not provide a default mode for its nominal print rate")
+        return None
+    devmode.Color = color
+    devmode.Fields |= win32con.DM_COLOR
+    try:
+        rate = win32print.DeviceCapabilities(printer, "", win32con.DC_PRINTRATEPPM, devmode)
+    except pywintypes.error:
+        logger.warning("Could not read the nominal print rate for %s in color mode %s", printer, color, exc_info=True)
+        return None
+    if rate <= 0:
+        logger.info("The driver does not report a nominal print rate for color mode %s", color)
+        return None
+    return rate
+
+
+def media_margins(profile: PrinterProfile, media: str) -> tuple[int, int, int, int]:
+    from .jobs import JobOptions
+    from .windows import _configure_devmode, _printer_dc
+
+    dimensions = profile.media[media]
+    options = JobOptions(
+        dimensions,
+        1,
+        None,
+        3,
+        None,
+        "one-sided",
+        profile.default_resolution,
+        next(iter(profile.sources.values())),
+        next(iter(profile.media_types.values())),
+    )
+    with printer_handle(profile.printer) as handle:
+        mode = _configure_devmode(handle, profile.printer, dimensions, options, False)
+    with _printer_dc(profile.printer, mode, require_settings=True) as device:
+        x_dpi, y_dpi = device.GetDeviceCaps(88), device.GetDeviceCaps(90)
+        left, top = device.GetDeviceCaps(112), device.GetDeviceCaps(113)
+        right = device.GetDeviceCaps(110) - left - device.GetDeviceCaps(8)
+        bottom = device.GetDeviceCaps(111) - top - device.GetDeviceCaps(10)
+    if min(x_dpi, y_dpi) <= 0 or min(left, top, right, bottom) < 0:
+        raise OSError("Windows reported invalid printer imageable margins")
+    return (
+        round(bottom * 2540 / y_dpi),
+        round(left * 2540 / x_dpi),
+        round(right * 2540 / x_dpi),
+        round(top * 2540 / y_dpi),
+    )
+
+
 def printer_profile(printer: str) -> PrinterProfile:
     with printer_handle(printer) as handle:
         properties = win32print.GetPrinter(handle, 2)
@@ -96,4 +177,29 @@ def printer_profile(printer: str) -> PrinterProfile:
         logger.warning("Driver default media was not identified; using %s", default)
     queued = properties["cJobs"]
     state, reasons = _printer_state(properties["Status"], queued)
-    return PrinterProfile(bool(color), media, default, state, reasons, queued, not bool(properties["Status"] & 0x04))
+    devmode = properties["pDevMode"]
+    resolutions, default_resolution = _resolutions(printer, devmode)
+    return PrinterProfile(
+        bool(color),
+        media,
+        default,
+        state,
+        reasons,
+        queued,
+        not bool(properties["Status"] & 0x04),
+        resolutions,
+        default_resolution,
+        printer,
+        _default_choice(
+            printer, win32con.DC_BINS, {1: "main", 4: "manual", 7: "auto"}, getattr(devmode, "DefaultSource", 0), "bin"
+        ),
+        _default_choice(
+            printer,
+            win32con.DC_MEDIATYPES,
+            {1: "stationery", 2: "transparency", 3: "photographic-glossy"},
+            getattr(devmode, "MediaType", 0),
+            "type",
+        ),
+        _print_rate(printer, devmode, win32con.DMCOLOR_MONOCHROME),
+        _print_rate(printer, devmode, win32con.DMCOLOR_COLOR) if color else None,
+    )

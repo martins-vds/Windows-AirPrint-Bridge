@@ -12,6 +12,8 @@ _WINDOWS_MODULES = (
     "win32api",
     "win32con",
     "win32gui",
+    "win32ui",
+    "win32security",
     "win32print",
     "win32serviceutil",
     "win32service",

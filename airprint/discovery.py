@@ -10,7 +10,9 @@ import zeroconf
 from zeroconf import ServiceInfo
 
 from .capabilities import printer_uuid, urf_capabilities
+from .network import dns_label as _dns_label
 from .network import get_local_ip as get_local_ip
+from .network import mdns_hostname
 from .printers import is_color_printer
 from .settings import IPP_PORT, IPP_SERVICE_TYPE, logger
 
@@ -26,11 +28,6 @@ class _Connection(Protocol):
 
     def close(self) -> None:
         pass
-
-
-def _dns_label(value: str) -> str:
-    """Truncate a DNS label without splitting UTF-8 characters."""
-    return value.encode("utf-8")[:60].decode("utf-8", errors="ignore")
 
 
 def _release(connection: _Connection, info: ServiceInfo) -> None:
@@ -53,12 +50,17 @@ class MDNSAdvertiser:
         port: int = IPP_PORT,
         *,
         zeroconf_factory: Callable[..., _Connection] | None = None,
+        secure: bool = False,
+        tls_enabled: bool = False,
     ) -> None:
         self._factory = zeroconf_factory or zeroconf.Zeroconf
         self._registrations: list[tuple[_Connection, ServiceInfo]] = []
         self._printer_name = printer_name
         self._host_ip = host_ip
         self._port = port
+        self._secure = secure
+        self._tls_enabled = tls_enabled or secure
+        self._service_type = "_ipps._tcp.local." if secure else IPP_SERVICE_TYPE
 
     def _properties(self, hostname: str) -> dict[str, str]:
         color = is_color_printer(self._printer_name)
@@ -72,24 +74,23 @@ class MDNSAdvertiser:
             "pdl": "application/pdf,image/urf,image/jpeg,image/png,image/pwg-raster",
             "Color": "T" if color else "F",
             "Duplex": "F",
-            "adminurl": f"http://{self._host_ip}:{self._port}/",
+            "adminurl": f"{'https' if self._secure else 'http'}://{self._host_ip}:{self._port}/",
             "priority": "50",
             "URF": ",".join(urf_capabilities(color)),
             "UUID": printer_uuid(self._printer_name, hostname),
-            "TLS": "none",
+            "TLS": "1.2" if self._tls_enabled else "none",
         }
 
     def _service_info(self, service_type: str, hostname: str, properties: dict[str, str]) -> ServiceInfo:
         display = f"{self._printer_name} ({hostname})"
         instance = _dns_label(display.translate(str.maketrans("/\\.", "___")))
-        host = _dns_label(hostname.translate(str.maketrans(" /\\.", "----")))
         return ServiceInfo(
             type_=service_type,
-            name=f"{instance}.{IPP_SERVICE_TYPE}",
+            name=f"{instance}.{self._service_type}",
             addresses=[socket.inet_aton(self._host_ip)],
             port=self._port,
             properties=properties,
-            server=f"{host}.local.",
+            server=mdns_hostname(hostname) + ".",
         )
 
     def _register(self, info: ServiceInfo) -> None:
@@ -107,9 +108,14 @@ class MDNSAdvertiser:
             raise RuntimeError("mDNS advertiser is already registered")
         hostname = socket.gethostname()
         properties = self._properties(hostname)
-        self._register(self._service_info(IPP_SERVICE_TYPE, hostname, properties))
+        self._register(self._service_info(self._service_type, hostname, properties))
         try:
-            subtype = f"_universal._sub.{IPP_SERVICE_TYPE}"
+            self._register(self._service_info(f"_print._sub.{self._service_type}", hostname, properties))
+        except BaseException:
+            self.unregister()
+            raise
+        try:
+            subtype = f"_universal._sub.{self._service_type}"
             self._register(self._service_info(subtype, hostname, properties))
         except Exception:
             logger.exception("Failed to register optional AirPrint subtype")

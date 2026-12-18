@@ -13,7 +13,7 @@ Visit the official [Windows AirPrint Bridge website](https://www.salmanasmat.com
 
 ## Features
 
-- **AirPrint-oriented discovery:** Advertises mDNS `_ipp._tcp.local.` and the Apple `_universal._sub._ipp._tcp.local.` subtype on the detected network interface.
+- **Driverless discovery:** Advertises IPv4 IPP/IPPS, the Everywhere `_print` subtype, and Apple's `_universal` subtype on the detected interface.
 - **Consistent printer identity:** Uses matching deterministic UUIDs and color-aware URF declarations in discovery and IPP responses. These declarations are not evidence of Apple certification or compatibility with every OS release.
 - **HTTP/1.1 & Chunked Transfer Encoding:** A custom HTTP server that natively handles the `Expect: 100-continue` and chunked HTTP payloads sent by iOS for large print jobs.
 - **Robust Headless PDF Rendering:** Avoids unreliable Windows shell commands (like `ShellExecute printto`) which break when Microsoft Edge is the default PDF viewer. Instead, it uses `PyMuPDF` to render documents natively.
@@ -30,6 +30,7 @@ Client compatibility depends on the client implementation, Windows driver, print
 ### Implemented protocol scope
 
 The endpoint accepts IPP 1.1 and 2.0 messages for `Print-Job`, `Validate-Job`,
+`Create-Job`, `Send-Document`, `Close-Job`, `Cancel-My-Jobs`,
 `Get-Printer-Attributes`, `Get-Job-Attributes`, `Get-Jobs`, and `Cancel-Job`.
 Validation checks mandatory typed operation attributes, targets, formats,
 compression, and supported job settings. With `ipp-attribute-fidelity=true`,
@@ -40,15 +41,20 @@ the same settings validation without creating a job or submitting a document.
 Supported input formats are PDF, JPEG, PNG, Apple URF, and PWG Raster;
 `application/octet-stream` requests use content detection. Paper sizes and
 color capabilities come from the Windows driver. IPP printing uses one-sided
-output and supports software copies and orientation. Only media size is
-supported inside `media-col`; configurable margins, input trays, media types,
-duplex, and selectable print-quality modes are not advertised. Driver defaults
-are not presented as sensed, loaded-paper readiness. Backend query failures
+output and supports collated software copies, orientation, page ranges, and
+PDF page/document color overrides. Media collections include driver-backed
+size, margins, source and type; only the declared choices are accepted.
+Advertised resolutions are applied to the Windows DEVMODE; normal quality and
+the default output bin are supported, not imaginary finishing hardware.
+Driver defaults are not presented as sensed, loaded-paper readiness. Backend query failures
 produce errors, not invented idle/ready states.
 
 Job IDs are allocated independently of request IDs and mapped to actual
 Windows queue jobs. A bounded `jobs.sqlite3` file beside `config.json` preserves
-identity and metadata across restarts; it does not retain document contents.
+identity and bounded metadata across restarts. Single-document multi-operation
+jobs stage their input privately until Send-Document finalization or Close-Job.
+Staging is reclaimed after completion, cancellation, timeout, shutdown, or
+interrupted-process recovery. A live registry has exclusive ownership.
 The Windows document title includes a unique bridge marker to avoid confusing
 a reused Windows job ID with an unrelated job. Cancellation requests deletion
 through the Windows spooler and checks for cancellation between rendering
@@ -62,9 +68,29 @@ the configured retention period and is pruned on access and startup. Active
 jobs are never evicted to make room; a full metadata budget returns IPP
 `server-error-busy`.
 
+The shared listener supports direct TLS/IPPS and HTTP TLS Upgrade, with
+TLS 1.2 minimum. A persistent self-signed identity is generated under
+`airprint-tls` beside `config.json`, with SANs matching the DNS-SD target and
+current interface. Clients must explicitly trust it or use an operator-provided
+certificate; the bridge does not install trust roots. Certificate renewal
+preserves the key. PEM overrides require both filenames and a restart.
+Encrypted PDF passwords are accepted only with document data over TLS, are
+never written to the registry, and remain memory-only while a document is staged.
+PDF owner credentials and actual print permissions are checked before output.
+
+Authentication is advertised as `none`: use only on a trusted network.
+`requesting-user-name` and `requesting-user-uri` are client-supplied metadata,
+not authenticated identities. URI metadata survives restarts; absent URIs are
+reported as `unknown`. Name-based ownership checks are not access control
+against an untrusted client that can supply another name.
+
 The behavioral tests exercise real HTTP requests, independent IPP decoding,
 real SQLite persistence, and stateful substitutes for documented Windows
-interfaces. They do not replace physical-device testing or the complete
+interfaces. The source-pinned PWG protocol regression runs in CI and locally;
+its original transcript and narrowly corrected diagnostic transcript are kept
+separately. See the [conformance audit](docs/ipp-everywhere-self-certification-audit.md)
+and [runner instructions](#external-pwg-protocol-regression).
+These checks do not replace physical-device testing or the complete
 [PWG IPP Everywhere self-certification tests](https://www.pwg.org/ipp/everywhere.html).
 
 > [!TIP]
@@ -96,7 +122,17 @@ AirPrint Bridge automatically detects your network interface, default physical p
     "log_max_bytes": 5242880,
     "log_backup_count": 3,
     "max_tracked_jobs": 1024,
-    "finished_retention_minutes": 10
+    "max_job_metadata_bytes": 65536,
+    "finished_retention_minutes": 10,
+    "max_staged_bytes": 134217728,
+    "multi_operation_timeout_seconds": 60,
+    "tls_certificate_file": "",
+    "tls_private_key_file": "",
+    "printer_organization": "",
+    "printer_organizational_unit": "",
+    "printer_geo_location": "",
+    "pages_per_minute": null,
+    "pages_per_minute_color": null
 }
 ```
 
@@ -113,7 +149,14 @@ AirPrint Bridge automatically detects your network interface, default physical p
 | `log_max_bytes` | `5242880` | Rotate the DEBUG log at approximately 5 MiB. A single record can exceed this size. |
 | `log_backup_count` | `3` | Maximum rotated backups, in addition to the active log. |
 | `max_tracked_jobs` | `1024` | Maximum retained bridge job records, including active and finished jobs. Reject new submissions explicitly when full. |
+| `max_job_metadata_bytes` | `65536` | Maximum serialized print-settings snapshot per job, including accepted collections/ranges/overrides (64 KiB). |
 | `finished_retention_minutes` | `10` | Finished metadata history lifetime in minutes, measured from the bridge's observation of the final or unavailable Windows state. |
+| `max_staged_bytes` | `134217728` | Shared private document-staging capacity across all open jobs (128 MiB), separate from the per-request budget. |
+| `multi_operation_timeout_seconds` | `60` | Inactivity lifetime in seconds (1 through 2147483647) for unclosed Create-Job submissions; expiration aborts the job and reclaims staging. |
+| `tls_certificate_file` / `tls_private_key_file` | `""` / `""` | Optional PEM certificate chain and unencrypted private key. Set both or neither. Otherwise a private persistent self-signed identity is generated. |
+| `printer_organization` / `printer_organizational_unit` | `""` | Optional truthful description text, at most 127 UTF-8 bytes each. |
+| `printer_geo_location` | `""` | Optional `geo:latitude,longitude` URI; empty means unknown. |
+| `pages_per_minute` / `pages_per_minute_color` | `null` | Optional nonnegative nominal speeds. Otherwise use reported driver rates or IPP unknown, never fabricated performance. |
 
 Resource byte counts and worker/backup counts must be positive integers. Invalid
 resource policies fail startup explicitly. Uploads above their budget receive
@@ -194,7 +237,7 @@ uv run --locked --no-dev python airprint_bridge.py
 Dependencies are declared in `pyproject.toml` and pinned, with hashes for all
 supported platforms, in the committed `uv.lock`. The old root requirements
 files and shared tooling requirements have been replaced by project dependencies
-and `static`, `dev`, and `build` dependency groups. `dev` is installed by default;
+and `static`, `dev`, `concurrency`, and `build` dependency groups. `dev` is installed by default;
 the Windows-only `pywin32` dependency is excluded on Linux.
 
 Install the development environment without activating it:
@@ -267,6 +310,75 @@ uv sync --locked
 uv run --locked python -m scripts.run_quality_gates --tool mutation
 ```
 
+Deterministic concurrency tests use [Frontrun](https://github.com/lucaswiman/frontrun)
+and follow its [skill's exploration guidance](https://github.com/lucaswiman/frontrun/blob/main/SKILL.md).
+The `concurrency` dependency group is included in `dev` on Linux only: Frontrun's
+CLI and native I/O interception do not support Windows. Use Python 3.14 for this
+suite: Frontrun 0.8.0's SQL instrumentation deadlocks on our lazy SQLite
+parameters under Python 3.13. The runner rejects that configuration instead of
+skipping tests or changing production code to accommodate the tracer.
+Run in a separate Linux checkout in WSL or Linux:
+
+```bash
+uv sync --locked --python 3.14
+uv run --locked --python 3.14 python -m scripts.run_quality_gates --tool concurrency
+```
+
+The runner invokes the required `frontrun` wrapper, rejects skipped tests, and
+writes `.static-analysis/concurrency.xml`. These tests use real private staging
+files and SQLite registries to check competing uploads, capacity reclamation,
+job admission, cancellation, and shutdown. Each scenario creates fresh state per
+execution and explores up to 64 schedules with at most two preemptions, five
+seconds per execution, and 45 seconds per scenario. This is bounded regression
+evidence, not a proof of all possible interleavings. `tests/concurrency.py` is
+deliberately separate from plain pytest collection, which would otherwise skip
+Frontrun exploration. CI requires the dedicated suite on Python 3.14; the regular
+regression jobs continue to exercise Python 3.13.
+Existing HTTP/native blocking-I/O tests remain in the regular test suite.
+Use `--output-dir .static-analysis/windows` (or `linux`) when running quality
+gates concurrently across platforms so coverage and reports remain independent.
+
+### External PWG protocol regression
+
+Use Linux/WSL and a separate Linux environment. The distro CUPS `ipptool` is
+not sufficient: the pinned suite needs its matching `GENERATE-FILE` implementation.
+For example, after installing the compiler, make, pkg-config, and GnuTLS development
+and zlib development headers in the Linux build environment:
+
+```bash
+git clone https://github.com/istopwg/ippeveselfcert.git .tools/ippeveselfcert
+git -C .tools/ippeveselfcert checkout --detach af2b5887854e86888b8bed25bf2c0dd3c5c25614
+cd .tools/ippeveselfcert
+./configure --with-tls=gnutls --with-dnssd=no
+make -C cups -j2 libcups.a
+make -C tools -j2 ipptool
+cd ../..
+uv run --locked python -m scripts.run_ipp_conformance --source .tools/ippeveselfcert
+```
+
+The runner verifies the unmodified checkout and exact test-file SHA-256,
+executes the original suite over a real isolated IPPS connection, then executes
+a temporary diagnostic copy with only the documented logical-printer test
+corrections. Unexpected failures, missing cases, altered sources, and
+inconsistent summaries fail the gate. `.static-analysis/ipp-everywhere*`
+retains both transcripts, JUnit results, corrected test input, and JSON evidence.
+The isolated client uses TLS 1.2, the required interoperability version: this
+pinned CUPS client's GnuTLS path fails to retry a TLS 1.3 post-handshake
+`GNUTLS_E_AGAIN`. The same failure reproduces with a standard Python TLS listener.
+This client-only configuration does not restrict the bridge's TLS versions.
+The original suite currently reports 34 passes, four documented upstream test
+defects, and three physical-device/profile skips; the diagnostic suite reports
+38 passes and those same three skips. This is not an unmodified official pass.
+
+The native queue substitute models actual queued/printing/completed transitions;
+no physical sheets or LAN advertisements are produced. Discovery declarations,
+document decoding and rendering have separate behavior tests. Actual DNS-SD
+network tests, printed reference-sheet inspection, official posted binaries,
+and PWG submission remain separate certification steps. IPv6 is not implemented;
+this build does not claim complete Bonjour device conformance.
+
+### Whole-production mutation coverage
+
 Use a Linux-filesystem checkout in WSL for performance. Do not reuse the native
 Windows `.venv`. The mutation gate runs the full configured production scope
 without mutant-name filters. It reports both killed / all mutants and the gated
@@ -283,11 +395,17 @@ with `mutmut show '<exact-mutant-name>'`, then record it with
 meaning and context). Genuine behavior changes are fixed or tested, not reviewed
 away. Untested,
 skipped, timed-out, suspicious, crashed, and incomplete runs fail rather than
-inflating the score. `python -m scripts.run_quality_gates` runs both gates in
-order. GitHub Actions runs the same checks, with CRAP on Windows and Linux and
+inflating the score. `python -m scripts.run_quality_gates` runs concurrency,
+CRAP, and mutation gates in order on Linux. GitHub Actions runs the same checks,
+with CRAP on Windows and Linux and
 mutation testing on Linux after CRAP passes.
 Mutation subprocesses inherit an address-space ceiling of at most 1 GiB to
 contain runaway image-allocation mutants; the parent process is unchanged.
+Before and after each mutation run, including failed or interrupted runs, the
+runner removes Python, pytest, mypy, and Ruff caches from the source/test inputs
+and mutation working tree. Child processes disable bytecode generation.
+Mutation source, result metadata, survivor diffs, and quality reports remain
+available for diagnosis; they must not be copied into a new source checkout.
 Mutmut's scaled timeout allowance includes a five-second base to accommodate
 slower CI runners; any mutation that still times out fails the gate.
 
@@ -331,7 +449,9 @@ Outputs are `Release\AirPrintBridge_v<version>_<architecture>.exe` and
 `Release\AirPrintBridge_Setup_v<version>_<architecture>.exe`. Each installer
 accepts only its native OS architecture. Upgrades stop the existing service
 gracefully (up to 60 seconds), update registration, and preserve `config.json`
-and logs; uninstallation also preserves these user-created files. An active
+and logs; uninstallation also preserves these user-created files, job history,
+and the persistent TLS identity. Pending document contents are transient and
+are reclaimed by normal service shutdown. An active
 print operation is never force-killed. Registration/startup failures are reported.
 The installed printer still needs a driver supported by the host Windows
 architecture; bundling the bridge does not emulate printer drivers.

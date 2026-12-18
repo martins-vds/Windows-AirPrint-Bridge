@@ -129,6 +129,13 @@ _CONFIG_DEFAULTS: dict[str, Any] = {
     "max_render_dpi": 300,
     "reverse_page_order": False,
     "auto_rotate_to_fit": False,
+    "tls_certificate_file": "",
+    "tls_private_key_file": "",
+    "printer_organization": "",
+    "printer_organizational_unit": "",
+    "printer_geo_location": "",
+    "pages_per_minute": None,
+    "pages_per_minute_color": None,
 }
 
 
