@@ -180,6 +180,41 @@ See the [README](../README.md#external-pwg-protocol-regression) for reproducible
 commands and the [quality workflow](../.github/workflows/python-quality.yml)
 for required CI jobs.
 
+## v1.5.0 engineering verification
+
+The verified production source fingerprint is
+`09641f1d9a9006866f92f72363905f0e8807d9b4ee09969dae65eb4309060ce7`.
+The complete native mutation inventory contains **10,661 mutants: 9,557 killed
+and 1,104 survived**, with zero untested, skipped, suspicious, timed-out,
+interrupted, or crashed outcomes. Native metadata and exported totals agree.
+
+`mutation-reviews.json` contains **911 individually reviewed exact-diff
+exceptions: 330 equivalent and 581 presentation-only**. The remaining 193
+survivors are not exempted. The scores are **89.6445% raw** and **98.0205%
+reviewed** (`9557 / (10661 - 911)`). The 330 equivalent cases alone limit the
+theoretical raw score to 96.9046%, even if every other mutant is killed.
+Exceptions retain their individual rationales and the complete source
+fingerprint; they do not excuse missing behavior or diagnostic context.
+
+Windows validation passed 1,180 tests with six platform skips; Linux passed
+1,186 tests. Both per-function CRAP runs passed all 433 functions. Frontrun
+passed five concurrency checks, CodeQL reported zero findings, and the locked
+Windows runtime dependency audit reported zero findings. Ruff's separate
+security heuristics retain 30 advisories; those are not reported as a clean
+security scan.
+
+[Release run 50399723357](https://github.com/martins-vds/Windows-AirPrint-Bridge/actions/runs/50399723357)
+published v1.5.0 at `ad10dc07ec9137e5cda9c8b45b3cd47c65e6d402`.
+ARM64 and AMD64 executable smoke tests and real installer
+installation/upgrade/uninstallation checks passed. All four executable digests
+match the published `SHA256SUMS.txt` and GitHub asset digests. These checks do
+not verify physical printing or third-party certification.
+
+The initial remote mutation job was cancelled at its 60-minute job budget
+while still progressing at 7,325/10,661, without per-mutant timeouts or crashes.
+Its workflow budget is now 180 minutes; worker, memory, individual timeout,
+review-validation, and score limits are unchanged.
+
 ## References
 
 [SC]: https://ftp.pwg.org/pub/pwg/candidates/cs-ippeveselfcert11-20200515-5100.20.pdf

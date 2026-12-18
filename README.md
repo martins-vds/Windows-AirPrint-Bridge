@@ -482,6 +482,12 @@ available for diagnosis; they must not be copied into a new source checkout.
 Mutmut's scaled timeout allowance includes a five-second base to accommodate
 slower CI runners; any mutation that still times out fails the gate.
 
+For the completed v1.5.0 inventory, **9,557 / 10,661 mutants were killed
+(89.6445% raw)**. The 911 exact-diff reviews comprise 330 equivalent and 581
+presentation-only survivors; 193 survivors remain unreviewed and count against
+the gate. The reviewed score is **9,557 / 9,750 = 98.0205%**, with no unresolved
+results. The threshold is unchanged. See the [versioned evidence](docs/ipp-everywhere-self-certification-audit.md#v150-engineering-verification).
+
 Automated tests live in `tests`, including the full-size A4 and 600-DPI URF
 regressions consolidated into `test_raster_behavior.py`. The
 `tools.manual_print_pdf` command is an explicitly invoked hardware diagnostic,
@@ -554,9 +560,10 @@ listed in the audit. Multiple-document jobs, duplex, compression beyond `none`,
 non-default output bins, finishing hardware, `print-scaling`, and `number-up`
 remain unsupported; they are not silently accepted as supported settings.
 Physical output, customer driver interoperability, and native LAN behavior still
-need verification on the intended installation. Local packaged-runtime testing
-is blocked by this host's Application Control policy; the release workflow runs
-executable and installer checks on disposable native Windows runners instead.
+need verification on the intended installation. The development host blocked
+local packaged execution under Application Control; [release run 50399723357](https://github.com/martins-vds/Windows-AirPrint-Bridge/actions/runs/50399723357)
+passed executable smoke and installer installation/upgrade/uninstallation checks
+on both native Windows architectures.
 Neither publishing a release nor passing those checks grants PWG or Apple
 certification.
 

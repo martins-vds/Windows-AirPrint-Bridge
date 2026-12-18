@@ -1,24 +1,24 @@
 {
   "version": 1,
-  "source_sha256": "8d4f0be52830a1335632f424fbfc4a014f1dbf1a5e8b5bd21bcf7f80d0c2ebc8",
+  "source_sha256": "09641f1d9a9006866f92f72363905f0e8807d9b4ee09969dae65eb4309060ce7",
   "reviews": [
     {
       "mutant": "airprint.capabilities.x__build_printer_attributes__mutmut_1",
-      "sha256": "885a10080158da609840bba3f73a5cda1e48a1603916057b400bbf7645c0679d",
+      "sha256": "6cf00be88abdaaf2d3fa12defa64696d9df07cb60c5b78ff71bc928f7c8fb14d",
       "category": "equivalent",
-      "reason": "The production Get-Printer-Attributes caller always supplies tls_enabled explicitly from its listener. This mutation changes only the unused keyword default, not any actual listener's advertised capabilities."
+      "reason": "The production Get-Printer-Attributes caller explicitly supplies tls_enabled from its listener context. This changes only an unused keyword default, not any actual listener's advertised capabilities or identification provider."
     },
     {
       "mutant": "airprint.capabilities.x__build_printer_attributes__mutmut_10",
-      "sha256": "90544152de8a4a5625dce23a465a136d4d14a867c46260ae723c3e672065f757",
+      "sha256": "30dc34ef8f6b900c215b8758e4e5fa33fd6cc508d28b785b88a61066b8038e12",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.capabilities.x__build_printer_attributes__mutmut_9",
-      "sha256": "458d0f8d853c4b504048cbf02584a4b340d4d9b938ea15353f46560023e2034f",
+      "sha256": "48c8abae46d267c163e9d301528377432587244a8891b543ac5ab6e4929a74db",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.capabilities.x__fixed_capabilities__mutmut_22",
@@ -64,9 +64,9 @@
     },
     {
       "mutant": "airprint.capabilities.x__identity__mutmut_1",
-      "sha256": "f0a030a5f92c07870c5e2933ee90e266ed0ae7e710ffdcaf1737730d1b7ca476",
+      "sha256": "1be88fa58db77263f8f74e768ece4cc2746a36db80daf03c759c0d5a01646aa2",
       "category": "equivalent",
-      "reason": "_identity has one owned production caller, _build_printer_attributes, which always supplies tls_enabled positionally. Changing only the unused default cannot alter the advertised protocols or security values."
+      "reason": "_identity still has one owned production caller, _build_printer_attributes, which explicitly supplies tls_enabled positionally. Changing only this unused default cannot change the actual listener's protocols, security or administration URI."
     },
     {
       "mutant": "airprint.capabilities.x__label__mutmut_10",
@@ -97,6 +97,24 @@
       "sha256": "f1e9cac2f60d0383ee23455219262cfadc94167d9bb3510c238863d3c6578985",
       "category": "presentation",
       "reason": "The XX characters decorate only the delimiter between human-readable printer-state-message or printer-alert-description reasons. Every actual reason remains intact and in the same order. Machine-readable printer-state-reasons and printer-alert values, their types and operational state are unchanged; no diagnostic information, timestamp, severity or cause is dropped."
+    },
+    {
+      "mutant": "airprint.capabilities.x__loaded_stock__mutmut_17",
+      "sha256": "2946ba37547f48400b4159278e5f4a238d2b08bec341af7e2b9a0f9a8500ecde",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.capabilities.x__loaded_stock__mutmut_8",
+      "sha256": "24e1f0d9e0fc9bd5b4e4b71994a3b1301bd0c72c34a94b2e8f3aca77341a1758",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.capabilities.x__ready_stock__mutmut_12",
+      "sha256": "9b3d18749e39a65cffddcc6acb3b33745c37f1178dafa0ac321929154cc83e1f",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.capabilities.x__resolution_attributes__mutmut_18",
@@ -843,34 +861,46 @@
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
     },
     {
-      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_13",
-      "sha256": "6707d3cb442115e3616fa2bc77b99dc86b7e6dcaf8a56dc4b9395b74ff07795f",
-      "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1__init____mutmut_12",
+      "sha256": "70d272560204ccbe18752641528bf9df78eb997ecc062831dc8fcce5b993c4e2",
+      "category": "equivalent",
+      "reason": "Only an unread private snapshot (_host_ip or _secure) changes. Current registration/property consumers use _addresses, _service_type and _tls_enabled, all still computed from the unchanged constructor arguments. No owned consumer reads either changed snapshot; service identity, addresses and TLS remain intact."
+    },
+    {
+      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1__init____mutmut_7",
+      "sha256": "b06e6483f64bcb6361eb468e897b45ce7a2460db07ce3b366937527a982d01bf",
+      "category": "equivalent",
+      "reason": "Only an unread private snapshot (_host_ip or _secure) changes. Current registration/property consumers use _addresses, _service_type and _tls_enabled, all still computed from the unchanged constructor arguments. No owned consumer reads either changed snapshot; service identity, addresses and TLS remain intact."
     },
     {
       "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_14",
+      "sha256": "6707d3cb442115e3616fa2bc77b99dc86b7e6dcaf8a56dc4b9395b74ff07795f",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_15",
       "sha256": "8375210ab9e0c56b6f08e5153cda2a1c789d60fb088066b155bc8721d9bc8bfc",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_4",
-      "sha256": "a27b8a6dd28974a343983721aa612f73341abd2d54881f9c01af6d4ad3d1612b",
+      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_5",
+      "sha256": "025dec9187ec4ce7d7f605324340112908803fd8d7d38af1d745174716a3a724",
       "category": "equivalent",
-      "reason": "Revalidated zeroconf strict-name validation for both generated ipp and ipps registrations: their fixed short alphabetic service identifiers, protocol trailers, and subtype syntax are valid in either strict mode. Instance validation and allow_name_change=False are unchanged. The changed False/None/default-True argument does not change validation or registrations for these generated names."
-    },
-    {
-      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_6",
-      "sha256": "01d8d5ce7f741aee51fb7b2d28b54b82ab8d98de9c153c6754c840d7cfbb4365",
-      "category": "equivalent",
-      "reason": "Revalidated zeroconf strict-name validation for both generated ipp and ipps registrations: their fixed short alphabetic service identifiers, protocol trailers, and subtype syntax are valid in either strict mode. Instance validation and allow_name_change=False are unchanged. The changed False/None/default-True argument does not change validation or registrations for these generated names."
+      "reason": "Revalidated the actual generated ipp/ipps primary, _print and _universal service types: these fixed short alphabetic identifiers and subtype syntax pass both zeroconf strict modes. Instance validation, conflict handling and interfaces are unchanged; None, omitted/default-True and True accept the same registrations."
     },
     {
       "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_7",
-      "sha256": "0460471aa54df72753896b2d501ab3ee34052da1d8f219567bcf35765b2fdf80",
+      "sha256": "9ab6410fc62320889d9562c4426e056527c1227d956fe3fd34d7adb536b1971e",
       "category": "equivalent",
-      "reason": "Revalidated zeroconf strict-name validation for both generated ipp and ipps registrations: their fixed short alphabetic service identifiers, protocol trailers, and subtype syntax are valid in either strict mode. Instance validation and allow_name_change=False are unchanged. The changed False/None/default-True argument does not change validation or registrations for these generated names."
+      "reason": "Revalidated the actual generated ipp/ipps primary, _print and _universal service types: these fixed short alphabetic identifiers and subtype syntax pass both zeroconf strict modes. Instance validation, conflict handling and interfaces are unchanged; None, omitted/default-True and True accept the same registrations."
+    },
+    {
+      "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1_register__mutmut_8",
+      "sha256": "a0e53cf7242887fed0b03d7d871545e5be774c3dbb06ec0757b2542464a8b31b",
+      "category": "equivalent",
+      "reason": "Revalidated the actual generated ipp/ipps primary, _print and _universal service types: these fixed short alphabetic identifiers and subtype syntax pass both zeroconf strict modes. Instance validation, conflict handling and interfaces are unchanged; None, omitted/default-True and True accept the same registrations."
     },
     {
       "mutant": "airprint.discovery.x\u01c1MDNSAdvertiser\u01c1register__mutmut_2",
@@ -1053,6 +1083,12 @@
       "reason": "Individually inspected: only an HTTP field name's capitalization changes. Incoming headers are the standard-library HTTPMessage (case-insensitive lookup), and HTTP field names are case-insensitive on output (RFC 9110 section 5.1). The field value, framing, status, lookup default and control flow are unchanged."
     },
     {
+      "mutant": "airprint.http.x__valid_request_host__mutmut_8",
+      "sha256": "7fb044e44b1693e28de60a77ce5d7d9b41526e80ec4deb2b17bb7c74995d0ee6",
+      "category": "equivalent",
+      "reason": "Host and HOST are the same HTTP field name under RFC 9110. The real HTTPMessage/Message.get_all implementation compares field names case-insensitively. Duplicate-field detection, Host value validation and every rejection remain unchanged."
+    },
+    {
       "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_handle_print_job__mutmut_10",
       "sha256": "b6baac5e78e514d9ed515cbc8465b8f835ec58535fb9a7405a70d36d3133639d",
       "category": "equivalent",
@@ -1147,6 +1183,18 @@
       "sha256": "bf91d50012b6385fb9462e71ac3e7ffcd4ab76950163d74e2dc55d660082e057",
       "category": "equivalent",
       "reason": "Individually inspected: only an HTTP field name's capitalization changes. Incoming headers are the standard-library HTTPMessage (case-insensitive lookup), and HTTP field names are case-insensitive on output (RFC 9110 section 5.1). The field value, framing, status, lookup default and control flow are unchanged."
+    },
+    {
+      "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_negotiate_tls__mutmut_37",
+      "sha256": "a19166f352efebf4aaa2c7030c3f22ddb7f399c406d3837df0d6c633597c3333",
+      "category": "equivalent",
+      "reason": "Only the Upgrade response field name is uppercased. HTTP field names are case-insensitive under RFC 9110; the actual advertised protocols, field value, status, flush, handshake, connection ownership and TLS policy are unchanged."
+    },
+    {
+      "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_negotiate_tls__mutmut_42",
+      "sha256": "51f4fb7928c492884145a2d6c4c690334219c6448ea08f861cce01708ee8ace2",
+      "category": "equivalent",
+      "reason": "Inspected the actual CPython BaseRequestHandler, StreamRequestHandler and BaseHTTPRequestHandler lifecycle: self.request is read only during initial setup. After this upgrade point, owned handlers and their standard-library handle/finish paths use connection, rfile and wfile, all correctly upgraded here. The server separately owns the real secure socket. Only an unread post-setup alias changes."
     },
     {
       "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_negotiate_tls__mutmut_9",
@@ -1267,6 +1315,12 @@
       "sha256": "11585d2ac94807e418b3f0fcd29015d53bb8f9ef69c15da089c158c07e474b58",
       "category": "equivalent",
       "reason": "Individually inspected: only an HTTP field name's capitalization changes. Incoming headers are the standard-library HTTPMessage (case-insensitive lookup), and HTTP field names are case-insensitive on output (RFC 9110 section 5.1). The field value, framing, status, lookup default and control flow are unchanged."
+    },
+    {
+      "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_tls_upgrade_requested__mutmut_11",
+      "sha256": "1b56a56a4241d56300a9ee27fdf7c3cb5fc5ac932c2e744f8aa1f6580e6268ef",
+      "category": "equivalent",
+      "reason": "Only Connection's field-name capitalization changes. Real HTTPMessage.get performs case-insensitive field lookup as required by RFC 9110. Token splitting, normalization, TLS detection and upgrade admission are unchanged."
     },
     {
       "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1_tls_upgrade_requested__mutmut_12",
@@ -1455,12 +1509,6 @@
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
     },
     {
-      "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1do_POST__mutmut_15",
-      "sha256": "5f856a7f009874a6c0209a3a7524131c60f1a610b02865c6a2a25c32b17df96d",
-      "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
-    },
-    {
       "mutant": "airprint.http.x\u01c1IPPRequestHandler\u01c1do_POST__mutmut_22",
       "sha256": "e0d9fda387c03836c4a51663cefbed5fb32ec71cfc6f84a1cacfc91446c93154",
       "category": "equivalent",
@@ -1483,6 +1531,156 @@
       "sha256": "93be1ca97205504fed837f847f00ec1eb5b3e518e5965ed9f29bef089282d11d",
       "category": "presentation",
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+    },
+    {
+      "mutant": "airprint.identification.x__actions__mutmut_9",
+      "sha256": "77b53b094b01b4675272260bbf3e6c9b9629aaf9c480494f43a0376e09d2f0bb",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__arguments__mutmut_10",
+      "sha256": "b994c06b017ec3b52742924bc9bfb837f5cf96924b0a488cbdad8288fb3a703d",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__arguments__mutmut_5",
+      "sha256": "83c56c313901addd6fe31571c0ca3d9f986a9af4073ed26ce2dd8d5b0dbd6f80",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__command__mutmut_10",
+      "sha256": "19698610daa738a5a2ea04fa959f5a1af349826423e07c0f5c234a45d03a929e",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__message__mutmut_28",
+      "sha256": "a3b88eba01f38e1540113a868f7957f2b591ea1b3bd41f037fd22c930f223d7b",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__message__mutmut_29",
+      "sha256": "2b69f084a3544ffd26cc7c3df1501e8918f64a5c254a824ccd6cb6f746ec381a",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__message__mutmut_30",
+      "sha256": "c4da897ba3d35ec12ee9d36e8cbc5b1798baaa5c896c5e6e70cfb98421909864",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x__message__mutmut_4",
+      "sha256": "1b954796a8e16e347f2df5ff7b6963273445c30a982dfc2824060792f8038f14",
+      "category": "equivalent",
+      "reason": "Only an explicit UTF-8 decoder name is omitted or recased. bytes.decode defaults to UTF-8, and Python codec lookup is case-insensitive. The existing ignore policy, 127-byte boundary, resulting Unicode message and client-supplied values are unchanged."
+    },
+    {
+      "mutant": "airprint.identification.x__message__mutmut_8",
+      "sha256": "e9bf6bba8cd796d21bc10dd0d3d42b658b5782dfb70cb52c9ea54ef96aeda5ba",
+      "category": "equivalent",
+      "reason": "Only an explicit UTF-8 decoder name is omitted or recased. bytes.decode defaults to UTF-8, and Python codec lookup is case-insensitive. The existing ignore policy, 127-byte boundary, resulting Unicode message and client-supplied values are unchanged."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_requested_actions__mutmut_23",
+      "sha256": "8de3062ae14e339071247e48c0fd41a121433aa417de00b0374ca31964b2138a",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_requested_actions__mutmut_24",
+      "sha256": "3aa75ba40f23b54b4ea171ced16f6b0715381176728fa5ee2e93704886f719ca",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_requested_actions__mutmut_25",
+      "sha256": "9d05b97204333ff5ffd5fbc0f70f56551f402b06770d4f11078a764b61c846aa",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_14",
+      "sha256": "76df2ee4e7197337ba99203234129edc093618b61b832e66bb9cc58c530f2a56",
+      "category": "equivalent",
+      "reason": "subprocess.Popen enables text mode whenever encoding is supplied, independently of text=None, omitted or False. The unchanged explicit UTF-8 encoding and replace error policy therefore yield the same decoded output and errors. Actual subprocesses on supported Windows/Python 3.13 and Linux/Python 3.14 confirmed str output in all three modes. Environment, timeout, exit checking and diagnostic context are intact."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_23",
+      "sha256": "a9f5c6d9e5b3927d0b195c42ea5b84c8f59f227f292c7558e8a61d0db1d776db",
+      "category": "equivalent",
+      "reason": "subprocess.Popen enables text mode whenever encoding is supplied, independently of text=None, omitted or False. The unchanged explicit UTF-8 encoding and replace error policy therefore yield the same decoded output and errors. Actual subprocesses on supported Windows/Python 3.13 and Linux/Python 3.14 confirmed str output in all three modes. Environment, timeout, exit checking and diagnostic context are intact."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_29",
+      "sha256": "8910a73afccaa5fc52cbbe884ffd97da66fba80d878882e0855603b6ddf34045",
+      "category": "equivalent",
+      "reason": "subprocess.Popen enables text mode whenever encoding is supplied, independently of text=None, omitted or False. The unchanged explicit UTF-8 encoding and replace error policy therefore yield the same decoded output and errors. Actual subprocesses on supported Windows/Python 3.13 and Linux/Python 3.14 confirmed str output in all three modes. Environment, timeout, exit checking and diagnostic context are intact."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_31",
+      "sha256": "83a4bb9e9f4632516005095611659428186a8740851648a4a28e401363fe8022",
+      "category": "equivalent",
+      "reason": "Only the Python UTF-8 codec name changes capitalization. UTF-8 and utf-8 select the identical codec; text mode, replacement policy and every output/error byte interpretation are unchanged."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_46",
+      "sha256": "f5d54cf53efcc1ff388d104022b120c657fbb722ab10abb0f25f225c59a58934",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1_run__mutmut_47",
+      "sha256": "31cf7bb693ab12f9c6c98584c51f47bfc5351b3aa4f9acabfee92a7f5503efd0",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1from_config__mutmut_15",
+      "sha256": "2c32d90f81eec464dd6c78cb6ffa13e7e8041a5df2c03d0c117be772cf869a90",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_15",
+      "sha256": "1d506da953431d91547892bd4c129113bee7ddb375eb6d4f1c5d75f44487cd63",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_16",
+      "sha256": "384e6e0898ff77a6c2decc82410eeadffce9ab98d1a89b8817bd41ec32831c16",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_17",
+      "sha256": "8b2a643a3cfedcb06905c9c9c3b1b31a7e655e23a566b7ccfc418ec079ce1e28",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_25",
+      "sha256": "be83e49c41ed262dc00ea9a4302ad9999bbee882f755ddacb373d160a6e6a1d4",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_26",
+      "sha256": "4e4cfb29388508d09fdedd3e6dc058b3012166927e44e519afdd7f3dd66e54dd",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.identification.x\u01c1Identification\u01c1identify__mutmut_8",
+      "sha256": "0ba78f10fc226b995be7b1a311718787d8a542705fb483f67edc52785dfa062a",
+      "category": "equivalent",
+      "reason": "The receiver is a real threading.Lock. Its blocking argument uses truth value; None and False both acquire nonblockingly. Real free/held locks on supported Python 3.13/Windows and 3.14/Linux returned True/False respectively for None. Busy responses, cooldown, lock release and actual notifier invocation are unchanged."
     },
     {
       "mutant": "airprint.ipp.x__encode_attribute__mutmut_20",
@@ -1524,31 +1722,31 @@
       "mutant": "airprint.ipp.x__encode_media_col_entry__mutmut_1",
       "sha256": "ec5218528d3d76e25c0b690bac40067b2f2e6c6bcb4a830ca3c71e3bb3e32aad",
       "category": "equivalent",
-      "reason": "The sole owned production caller, capabilities._media_collection, always supplies margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
+      "reason": "Both owned production callers, capabilities._media_collection and _ready_media, always supply margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
     },
     {
       "mutant": "airprint.ipp.x__encode_media_col_entry__mutmut_2",
       "sha256": "2511df050d4824e2569a43bede767db57a0626c6e3dea0c77e1d1fe4ae175f10",
       "category": "equivalent",
-      "reason": "The sole owned production caller, capabilities._media_collection, always supplies margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
+      "reason": "Both owned production callers, capabilities._media_collection and _ready_media, always supply margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
     },
     {
       "mutant": "airprint.ipp.x__encode_media_col_entry__mutmut_3",
       "sha256": "7dbd067e506db601615480816598a3e948f13cec7479c1256225219816fdea17",
       "category": "equivalent",
-      "reason": "The sole owned production caller, capabilities._media_collection, always supplies margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
+      "reason": "Both owned production callers, capabilities._media_collection and _ready_media, always supply margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
     },
     {
       "mutant": "airprint.ipp.x__encode_media_col_entry__mutmut_4",
       "sha256": "f1b11062b28f058b52f689626e3c0741a0e69af723d331385ba5d8feb833d498",
       "category": "equivalent",
-      "reason": "The sole owned production caller, capabilities._media_collection, always supplies margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
+      "reason": "Both owned production callers, capabilities._media_collection and _ready_media, always supply margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
     },
     {
       "mutant": "airprint.ipp.x__encode_media_col_entry__mutmut_5",
       "sha256": "83cd605a213e4db0a07245efad9071abb48f327bd3f4c5b87ef13deaa559c08a",
       "category": "equivalent",
-      "reason": "The sole owned production caller, capabilities._media_collection, always supplies margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
+      "reason": "Both owned production callers, capabilities._media_collection and _ready_media, always supply margins, media source and media type positionally, using actual driver-backed values. Only an unused default changes; no collection member, stock selection, margin or printed output changes."
     },
     {
       "mutant": "airprint.ipp.x__encode_member_keyword__mutmut_9",
@@ -1597,6 +1795,12 @@
       "sha256": "9ef35f23406e4ef4467b887fe6037e2ada05f98c39b63208409ec5656c332ec8",
       "category": "equivalent",
       "reason": "The only changed AST literal selects the same Python text codec. The receiver, error policy, arguments, resulting bytes/text and control flow are unchanged."
+    },
+    {
+      "mutant": "airprint.ipp.x_build_ipp_response__mutmut_16",
+      "sha256": "bd4ff9d5f958d047bcaa7c131767414e6a182e5786e34c4b77f3173a762a7dfa",
+      "category": "equivalent",
+      "reason": "Revalidated both owned callers: process_ipp normalizes unsupported versions to 2.0 and otherwise emits only 1.1/2.0; HTTP framing-error replies use the 1.1 defaults. All owned status values are in successful/client-error/server-error IPP classes below 0x8000. Thus signed versus unsigned header packing produces identical bytes for every emitted version/status. The request identifier retains its signed i format."
     },
     {
       "mutant": "airprint.ipp.x_build_ipp_response__mutmut_24",
@@ -1687,6 +1891,24 @@
       "sha256": "a345e303cb0d04027667999e59939510609efb3e00215374e572a86dd58d4801",
       "category": "presentation",
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+    },
+    {
+      "mutant": "airprint.ipp.x\u01c1AttributeReader\u01c1_value__mutmut_14",
+      "sha256": "13b9b2a1ee1c8f1c5959aee190ead15a960c2779dfe08ddd524aba16d00a4e19",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.ipp.x\u01c1AttributeReader\u01c1_value__mutmut_15",
+      "sha256": "3fb414f54999df91fce580c98ddcae67dd7a17a4e5174736a89c590244a79801",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.ipp.x\u01c1AttributeReader\u01c1_value__mutmut_16",
+      "sha256": "d2e5862343607f10c6a329ef1f6fecbb39766826afdda81c34bfc04c48337d55",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.jobs.x__image_pdf__mutmut_11",
@@ -1857,6 +2079,30 @@
       "reason": "The missing-key fallback is unreachable: descriptions obtains config from load_config, which always merges _CONFIG_DEFAULTS containing all three keys passed to _text (organization, organizational unit, and geo location). Explicit invalid supplied values still reach the same validation; no missing-setting behavior or diagnostic is removed."
     },
     {
+      "mutant": "airprint.network.x__interface_address__mutmut_7",
+      "sha256": "9f39d72d601b96b71fa808df50c36f37a9db35690fbac3228c47e659b03d12c2",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x__interface_address__mutmut_8",
+      "sha256": "f1d5782f941dac3097cbca90d7c97894f7b5ac565d21573587e3092d4299b57d",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x__interface_address__mutmut_9",
+      "sha256": "22a739908d3a1e3035f5c3ca44298e82d8a987a25d489a829b06d1b94ed204fc",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x__route_address__mutmut_18",
+      "sha256": "d76d261ec5586b17e633ce8bd99f93070f58a3036b00fffe4059332cc10bf89c",
+      "category": "equivalent",
+      "reason": "The changed scope argument is selected only for the owned AF_INET call. The AF_INET socket returns an IPv4 address, for which socket_host never uses the scope parameter. The AF_INET6 branch still forwards its actual scope. No address, link-local scope, route selection or diagnostic changes."
+    },
+    {
       "mutant": "airprint.network.x_dns_label__mutmut_10",
       "sha256": "f0384a2f0f3a2bf15c6408ac483aa4511fddd768517037343382df4d46113c76",
       "category": "equivalent",
@@ -1875,70 +2121,106 @@
       "reason": "The only changed AST literal selects the same Python text codec. The receiver, error policy, arguments, resulting bytes/text and control flow are unchanged."
     },
     {
-      "mutant": "airprint.network.x_get_local_ip__mutmut_15",
-      "sha256": "7d1382b6c8ae92622c7c7f15d02762cb88ffd8d1dca86a45d5f6f69d17db7453",
-      "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
-    },
-    {
-      "mutant": "airprint.network.x_get_local_ip__mutmut_16",
-      "sha256": "2996c038fee5df824b418a8bccb657a63b8ddd393026c6b0cd116a0854a2d9c7",
-      "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "mutant": "airprint.network.x_get_local_ip__mutmut_1",
+      "sha256": "1dd2526899c869c6859b1fe2421b15f90e97fb6a3761c69110cf463da2859b46",
+      "category": "equivalent",
+      "reason": "The initial address sentinel is consumed only by `address or _interface_address()` after the route loop. None and empty text are both false; every successful route overwrites either sentinel. Selected addresses, fallback enumeration and all exception diagnostics are identical."
     },
     {
       "mutant": "airprint.network.x_get_local_ip__mutmut_17",
-      "sha256": "e29cbbf2294a184684d0f77055d01582f01ff2785b6a8e240f67c5baf21dfd28",
+      "sha256": "4e333fd1cfca432d732f4dc5c1b7885a276eae1812a3b1461231208de3a887c9",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.network.x_get_local_ip__mutmut_25",
-      "sha256": "620ab01ad2dcbbfe6b90daad17cf9e09bb5c85ea73a106d83be897a8fa8c61a3",
+      "mutant": "airprint.network.x_get_local_ip__mutmut_18",
+      "sha256": "7dfbf3cd1c76ce002a8fb096c3d4486dd4f4b85125c69df72b465adb9b78b561",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.network.x_get_local_ip__mutmut_26",
-      "sha256": "1dd09886b359fb38158e4dd6b79d1669e50cb5ea5c16c064eca50ac5fadd5729",
+      "mutant": "airprint.network.x_get_local_ip__mutmut_32",
+      "sha256": "c18a05238030b861f7d51c14976a442406aa1c4a7b124d1a7a69c0f48a27c7d7",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.network.x_get_local_ip__mutmut_8",
-      "sha256": "5c20be06c7b4d1fd139f2208fe5493cb25b427569a46d6f4344432e2cc5e4d24",
+      "mutant": "airprint.network.x_get_local_ip__mutmut_33",
+      "sha256": "91e32155d24b8842beee04d758e92d86c0ca9d2ff1ba62a39f3c8042af5624ad",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_interface_addresses__mutmut_13",
+      "sha256": "d220542a1ae219d23f3ace81e33a1ec7eda0abb17715a19687aa296fedaee0a1",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_interface_addresses__mutmut_14",
+      "sha256": "977e42a32007ae0ba8e6f497a5a46706dd960d434cc098b4d60b36b8171a0915",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_mdns_hostname__mutmut_14",
+      "sha256": "a02332d88241c3310f2a75dc79744d2ceba6cab5065d7c055499129ababc33fb",
       "category": "equivalent",
-      "reason": "The UDP route probe sends no packets and only retrieves its local interface address. The alternate valid destination port does not change this documented routing-probe behavior; no service is contacted."
+      "reason": "Only the Python IDNA or ASCII codec name is recased. Codec lookup selects the identical codec, including for Unicode and oversized labels. The canonical DNS value, alias selection, warning context, URI bytes, certificate SANs and existing-certificate comparison are all unchanged."
+    },
+    {
+      "mutant": "airprint.network.x_mdns_hostname__mutmut_16",
+      "sha256": "3d5ff36e45bfab8aa0626209024a0fc8898bf21ea84aa7fe9ceffe73309e6451",
+      "category": "equivalent",
+      "reason": "Only the Python IDNA or ASCII codec name is recased. Codec lookup selects the identical codec, including for Unicode and oversized labels. The canonical DNS value, alias selection, warning context, URI bytes, certificate SANs and existing-certificate comparison are all unchanged."
+    },
+    {
+      "mutant": "airprint.network.x_mdns_hostname__mutmut_31",
+      "sha256": "118e11c207ab50d9781fb3eaf8f727a036f0b2c1d727f068154b0048ad0e894c",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_mdns_hostname__mutmut_32",
+      "sha256": "9e223f0a54e1d0b94645f50df580e808a0b5e4e53f3880734ad82e84a4e63b82",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_socket_host__mutmut_13",
+      "sha256": "a1f36ab66632595de877fcb125d986af475ad0e15630ece4d7a5a5cde5cc1e89",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.network.x_socket_host__mutmut_14",
+      "sha256": "7f99d18a48660d9100a6beff506a8931a2bbd5008c002a9b5079c1130fae8ce3",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.operations.x__job_attributes__mutmut_1",
-      "sha256": "5a3b0277c24905bfbd84ba84a4bb5842fe8d5edb2e07d52740f7f58faec29d46",
+      "sha256": "7921ff59983f1114df0879c86b1c70db643d6c7bea5027166c429287a0a3894c",
       "category": "equivalent",
-      "reason": "All six owned operation call sites pass secure explicitly from the actual request transport. This changes only the unused _job_attributes default, never an actual returned job or printer URI."
+      "reason": "Rechecked all six current owned callers: each explicitly supplies secure=self.secure from its Operations request context. This changes only the unused default. The new URI authority formatter and actual IPP/IPPS job URIs are unaffected."
     },
     {
-      "mutant": "airprint.operations.x__job_attributes__mutmut_32",
-      "sha256": "62f40bd48d29fcb353fb74ab0532f890f32eebb66400fe4604206c6c0e153d3b",
+      "mutant": "airprint.operations.x__job_attributes__mutmut_36",
+      "sha256": "5dcbf2ee60bed4fa00c093497c310cc83ea4f505cae250fc82db3c5cdb367839",
       "category": "equivalent",
-      "reason": "This AttributeReader consumes only the bridge's own encoded job description, state and previously validated/re-encoded template. Those writers emit complete scalar lengths and ASCII attribute names. The strict flag affects only truncation and invalid-name error handling, neither reachable for this internal fully formed buffer. No incoming request parser or validation flag changes."
+      "reason": "This AttributeReader parses only the freshly owned job-description/state encoders and the canonical accepted template stored from a strictly parsed, validated request. Every field is already structurally valid with a complete terminator, so permissive and strict reading yield identical names. Actual client Request.parse and malformed input validation remain strict and unchanged; this does not exempt client-parser mutations."
     },
     {
-      "mutant": "airprint.operations.x__job_attributes__mutmut_34",
-      "sha256": "0943ccf3030b406100214211954f2ac8c0b549f88076ccea527734482306ebc8",
+      "mutant": "airprint.operations.x__job_attributes__mutmut_38",
+      "sha256": "c005d2ed7c11333b7508f2b419b2be6f8c827b183c1967c0ed8030b011bf7514",
       "category": "equivalent",
-      "reason": "This AttributeReader consumes only the bridge's own encoded job description, state and previously validated/re-encoded template. Those writers emit complete scalar lengths and ASCII attribute names. The strict flag affects only truncation and invalid-name error handling, neither reachable for this internal fully formed buffer. No incoming request parser or validation flag changes."
+      "reason": "This AttributeReader parses only the freshly owned job-description/state encoders and the canonical accepted template stored from a strictly parsed, validated request. Every field is already structurally valid with a complete terminator, so permissive and strict reading yield identical names. Actual client Request.parse and malformed input validation remain strict and unchanged; this does not exempt client-parser mutations."
     },
     {
-      "mutant": "airprint.operations.x__job_attributes__mutmut_39",
-      "sha256": "e663a52d75047a01e458b4f8961669ce6b6e01406499478162a5bc4fe9bcca61",
+      "mutant": "airprint.operations.x__job_attributes__mutmut_45",
+      "sha256": "39668fb83275dd2940c08f47bc2513392f424e0fba54f689f6c25892a5dab1c7",
       "category": "equivalent",
-      "reason": "The extra zero in this internally generated header is an empty group delimiter consumed without yielding an attribute. The following real job group overwrites it before any field is yielded, so the selected job response is identical. This follows AttributeReader.__next__, not an assumption that a changed external packet is valid."
-    },
-    {
-      "mutant": "airprint.operations.x__job_attributes__mutmut_41",
-      "sha256": "fcc7c684e15d3ec70e5546590490773c62f345afaa05137787f8bc6be93fd8f9",
-      "category": "equivalent",
-      "reason": "This AttributeReader consumes only the bridge's own encoded job description, state and previously validated/re-encoded template. Those writers emit complete scalar lengths and ASCII attribute names. The strict flag affects only truncation and invalid-name error handling, neither reachable for this internal fully formed buffer. No incoming request parser or validation flag changes."
+      "reason": "This AttributeReader parses only the freshly owned job-description/state encoders and the canonical accepted template stored from a strictly parsed, validated request. Every field is already structurally valid with a complete terminator, so permissive and strict reading yield identical names. Actual client Request.parse and malformed input validation remain strict and unchanged; this does not exempt client-parser mutations."
     },
     {
       "mutant": "airprint.operations.x__job_identifiers__mutmut_17",
@@ -1996,15 +2278,15 @@
     },
     {
       "mutant": "airprint.operations.x__perform__mutmut_1",
-      "sha256": "67996198595b3010cc81475dd0513970fb4f2cdc7091517c9f65254acc5b2ef2",
+      "sha256": "2e1ff09fa3378dd9bc3b6a6e8c876c62f2b44ca5b835615ef2868ad7884db190",
       "category": "equivalent",
-      "reason": "_perform's sole owned caller process_ipp always supplies secure and tls_enabled positionally from its own arguments. These changed defaults are unused and cannot change an actual listener's transport, URI or security declarations."
+      "reason": "The sole current owned caller, process_ipp, explicitly supplies both secure and tls_enabled positionally, along with port and the identification provider. Only unused defaults change; transport-derived security and actual URIs remain intact."
     },
     {
       "mutant": "airprint.operations.x__perform__mutmut_2",
-      "sha256": "3fa67230143db0745f8eb29cb2b45aeacb3e9cfc7d2c93168c3523789ca42a9a",
+      "sha256": "ac12f509c5140edd0e9f4ceff6c92441e461b1a664ba811cc350774ee408465f",
       "category": "equivalent",
-      "reason": "_perform's sole owned caller process_ipp always supplies secure and tls_enabled positionally from its own arguments. These changed defaults are unused and cannot change an actual listener's transport, URI or security declarations."
+      "reason": "The sole current owned caller, process_ipp, explicitly supplies both secure and tls_enabled positionally, along with port and the identification provider. Only unused defaults change; transport-derived security and actual URIs remain intact."
     },
     {
       "mutant": "airprint.operations.x__printer_selection__mutmut_11",
@@ -2056,27 +2338,27 @@
     },
     {
       "mutant": "airprint.operations.x_process_ipp__mutmut_1",
-      "sha256": "98c601727e05699f8687f0f6733de773905bb1fd650128775209fae465fe1378",
+      "sha256": "10066ea5b2bd4d5343ed94e48f813a1f52b1a35150c4e92f6e324417076a5c7c",
       "category": "equivalent",
-      "reason": "The HTTP handler's sole production process_ipp invocation always supplies secure from its actual SSLSocket and tls_enabled from its listener context. These defaults are unused by the application; no actual transport or URI changes."
+      "reason": "The sole production HTTP handler explicitly supplies secure from the actual SSLSocket and tls_enabled from the actual listener TLS context. These changed defaults are never selected by the application, including Identify-Printer. No response security declaration, transport or endpoint changes."
     },
     {
       "mutant": "airprint.operations.x_process_ipp__mutmut_2",
-      "sha256": "c62b20d82eb2b63a81ee3353a29e2bb685b3258efa6dda8cedf87b9983b3d844",
+      "sha256": "c7ccdd7e63c5357521be326ecbcb276156db9b827646af92215276b273e8738a",
       "category": "equivalent",
-      "reason": "The HTTP handler's sole production process_ipp invocation always supplies secure from its actual SSLSocket and tls_enabled from its listener context. These defaults are unused by the application; no actual transport or URI changes."
+      "reason": "The sole production HTTP handler explicitly supplies secure from the actual SSLSocket and tls_enabled from the actual listener TLS context. These changed defaults are never selected by the application, including Identify-Printer. No response security declaration, transport or endpoint changes."
     },
     {
-      "mutant": "airprint.operations.x_process_ipp__mutmut_30",
-      "sha256": "e865d8e7605c74d194983f0609c01e32fb355ca7c465c99ebb4502ff046d61fb",
+      "mutant": "airprint.operations.x_process_ipp__mutmut_32",
+      "sha256": "e450717ab5671673b81f1a33158cf15937de8cc807ab1dc7b1fae5c723df1d75",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.operations.x_process_ipp__mutmut_31",
-      "sha256": "b52e3ef318ba60c777983c27e77234404925d03ddaea16d85057a3f9cd0c05f9",
+      "mutant": "airprint.operations.x_process_ipp__mutmut_33",
+      "sha256": "98cbf2ea448c899af1af4db6e50f367399132909d810336c22cc28d363b6aab9",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.operations.x\u01c1Operations\u01c1_close__mutmut_10",
@@ -2176,21 +2458,33 @@
     },
     {
       "mutant": "airprint.operations.x\u01c1Operations\u01c1get_printer_attributes__mutmut_20",
-      "sha256": "d8e78b1a16abe14de31bc3ca1312794dfc780173e98c1f76aabcdf0902e93d59",
+      "sha256": "94e564b267c1ebad68867cbfc38c23f8d835dd1c4fc1ba379f7d3dda50896d9d",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.operations.x\u01c1Operations\u01c1get_printer_attributes__mutmut_21",
-      "sha256": "f41d4948b88093af2958b42a58a5d4d24549edf2f8327583a968fe97e1fdf82e",
+      "sha256": "855cf4f8b400910c7546d9d0124ff100802db0e41bea650476a43fb7774a5a47",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.operations.x\u01c1Operations\u01c1get_printer_attributes__mutmut_22",
-      "sha256": "20a07dd21bcbf1ee689bd4ed61cd421355974981e29cb4c36087b8f7e2acd7ac",
+      "sha256": "f4f4d8e84031a70f5d72d1f9bfcd08ed35e934de1a869c21aab3271ca39eca50",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.operations.x\u01c1Operations\u01c1identify_printer__mutmut_7",
+      "sha256": "58c3c221007f0ac4f64043145709ad504657e05087346e46b21c9106142d8f45",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
+      "mutant": "airprint.operations.x\u01c1Operations\u01c1identify_printer__mutmut_8",
+      "sha256": "3c68c523b696f0382141af0f0b4fb2a6a7c29c03c90d86e206d1b6b820cee36b",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.operations.x\u01c1Operations\u01c1print_job__mutmut_49",
@@ -3471,18 +3765,6 @@
       "reason": "Every owned consumer of requested_attributes passes the result to operations._expand_selection via _job_attributes or _printer_selection. That function independently expands a set containing the original 'all' keyword to every name. Returning {'all'} instead of None therefore preserves all actual printer/job selection, including Get-Jobs defaults."
     },
     {
-      "mutant": "airprint.requests.x\u01c1Request\u01c1values__mutmut_10",
-      "sha256": "d4cb7a71c3ceb0d5df158d6719f50393e7a44eb4f07813afe57783afceb9d917",
-      "category": "equivalent",
-      "reason": "This changes only the unused textWithoutLanguage (0x41) alternative. Owned operation callers request name, keyword, URI, charset, naturalLanguage, MIME, integer or boolean, never text. The 0x42-to-0x36 name alternative remains intact (the changed duplicate 0x42 key is overwritten by the existing final entry). Generic text parsing and unsupported-field echoing use _text_value/encode_field, not this typed operation-attribute lookup."
-    },
-    {
-      "mutant": "airprint.requests.x\u01c1Request\u01c1values__mutmut_11",
-      "sha256": "77b69c2b244150424e646d2a02664840ef7fa0d6bdc99829610e13d67f675373",
-      "category": "equivalent",
-      "reason": "This changes only the unused textWithoutLanguage (0x41) alternative. Owned operation callers request name, keyword, URI, charset, naturalLanguage, MIME, integer or boolean, never text. The 0x42-to-0x36 name alternative remains intact (the changed duplicate 0x42 key is overwritten by the existing final entry). Generic text parsing and unsupported-field echoing use _text_value/encode_field, not this typed operation-attribute lookup."
-    },
-    {
       "mutant": "airprint.requests.x\u01c1Request\u01c1values__mutmut_7",
       "sha256": "9707f7d68555c2912f0f5577b256f1a6ce6af89b23d2e8f0d68186dfe85a0f1b",
       "category": "equivalent",
@@ -3597,70 +3879,70 @@
       "reason": "False and None are both false in this conditional when sys.frozen is absent. Existing sys.frozen values are unaffected."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_10",
-      "sha256": "c0ce204244012b7860e5528c1979c700e005c2ba41e87376c5c93662b4316a85",
+      "mutant": "airprint.runtime.x_main__mutmut_100",
+      "sha256": "bd1fd3682c961a956de04b19fcc8e7e7b04a92d9c697eab7cc4f681a2fa238f1",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_11",
-      "sha256": "ac0e64859fb80a6437b646d8e4f6cacb3815df6d8a831ffae14d6ac56429bb1f",
+      "mutant": "airprint.runtime.x_main__mutmut_101",
+      "sha256": "95c49ccf9332e04533bcd65d6caec11e8baaa8d007e412beb8039561deb0160e",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_66",
-      "sha256": "8391a730f3772148be257fe88efd2537df06f7c68add99ec1af5c6fd427d3a2e",
+      "mutant": "airprint.runtime.x_main__mutmut_13",
+      "sha256": "559d66b838fa9ecd50a7b72c839ec84c7749898215c1dd44e200ed217caddede",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_67",
-      "sha256": "1b15ab47a4739e63d39bbf5a4af263dde92eeed874dc44b54a11de9335bf6050",
+      "mutant": "airprint.runtime.x_main__mutmut_14",
+      "sha256": "eb713c5846cfec26c9953a9f967fa78221570426b07827f13f47aad36795ecd0",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_74",
-      "sha256": "9f9d27796226ad3ba286325a17570aade735047b5ba5550c83e8dd5b533383fd",
+      "mutant": "airprint.runtime.x_main__mutmut_15",
+      "sha256": "cabf57c9f84cb8d9ec84ec8ead8c78d6c4dd1a3a5b49dc2e407a08bd393943cb",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_75",
-      "sha256": "c1c513b48c388073d3b6b8a348cf67addc1b58b325272fd41113d16f8a674a30",
+      "mutant": "airprint.runtime.x_main__mutmut_60",
+      "sha256": "5110fa2896855a9d216472da91891f10a36a47794a5c426ebc6f021d072822ef",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_76",
-      "sha256": "981d90dc108f2337bb230181915d95eaea6b392e6773b791fdd0e37a645293e6",
+      "mutant": "airprint.runtime.x_main__mutmut_61",
+      "sha256": "ce4f770053818ad61a44b7345dd02da9e807c2c0eeeecc195e0cc7f8824d38e3",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_78",
-      "sha256": "3319378dcc162690509e0ac2de19b09cfabf340f474a153aff0dcab16fa3ac62",
+      "mutant": "airprint.runtime.x_main__mutmut_95",
+      "sha256": "e7552b3bfe8005d1be7719f40c1ba45f1033fa24edeb29a8888d3fd5909f2871",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_79",
-      "sha256": "dc6734d3e4e3ca57032020a30f4550725d9f40e9e2d69ee2c23d8cbb553ed41b",
+      "mutant": "airprint.runtime.x_main__mutmut_96",
+      "sha256": "75b90ed4a3ee5229df72704c5ed3516190e45af99681d57bbff9a6bdda2885bd",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_80",
-      "sha256": "8a2beba94ca1dfdc3433a787ab0ace24d0acc688be54b4b741f35769f58cda39",
+      "mutant": "airprint.runtime.x_main__mutmut_97",
+      "sha256": "4bf83a988e257719c09bcc34a56ce7be3c08249d98b62d59482eb33efeca9d68",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.runtime.x_main__mutmut_9",
-      "sha256": "727474d2235211d165604bac3afeccff0f925b10003c7796fc9adc85ff55cb01",
+      "mutant": "airprint.runtime.x_main__mutmut_99",
+      "sha256": "affa19bfe64efb0a87428374efb497bd27fa27b1740997db73e1e471bd32ce63",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.server.x__disconnect__mutmut_6",
@@ -3675,40 +3957,40 @@
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
     },
     {
-      "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_12",
-      "sha256": "f91bee97ae4c4edd3a74ae43b98b924b3b0ab7745440f58f2980f6f0c56df36e",
-      "category": "equivalent",
-      "reason": "This changes only the private initial closing sentinel from False to None. Every reader tests truthiness, and shutdown assigns True before closing readers. Both initial values admit clients and report not stopping; no wire, persistent value, identity comparison, or numerical operation consumes this initial sentinel."
-    },
-    {
-      "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_18",
-      "sha256": "001fd0027fc5c2cf5256c8c38d49f6aa3d0c9fab58b0a304ee2bee80e898479c",
-      "category": "equivalent",
-      "reason": "These exact differences rename only a freshly allocated TemporaryDirectory prefix or its internal ephemeral SQLite basename. The resulting unique path is passed consistently to JobRegistry, pending storage and owner-file creation, and the same ExitStack reclaims the whole directory. Persistent caller-supplied registries are outside this branch; no prior installation or other process depends on this random path."
+      "mutant": "airprint.server.x__disconnect__mutmut_8",
+      "sha256": "e106f9a77359127be57c96fece6ff42d671b3ec89ca7295b73b4c11b940751a1",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_19",
-      "sha256": "a78d5d1371053a1950efddf10851c257f4e9747eb4b88923d757a2f562ed34a2",
+      "sha256": "bbbb810a09666c1a553c197f6a530aba41f45d70420737440dec69357f6eccf1",
       "category": "equivalent",
-      "reason": "These exact differences rename only a freshly allocated TemporaryDirectory prefix or its internal ephemeral SQLite basename. The resulting unique path is passed consistently to JobRegistry, pending storage and owner-file creation, and the same ExitStack reclaims the whole directory. Persistent caller-supplied registries are outside this branch; no prior installation or other process depends on this random path."
+      "reason": "Only a private fallback TemporaryDirectory prefix or its internal SQLite basename changes. tempfile still supplies exclusive creation, unpredictable uniqueness and private permissions; the same computed path is used by JobRegistry and ExitStack cleanup. No owned caller discovers this fallback by spelling its filename. Runtime passes its persistent JobRegistry explicitly, so persistent state paths and upgrade/recovery behavior do not change."
     },
     {
       "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_20",
-      "sha256": "f0fc5a3a8e5fbce674deceba1bf8ed50983beef342625bc862db1cf1b4b2e61f",
+      "sha256": "3a1447800be1ecff353aa650191408ee9169479580c1db6e07d585a72bfbf755",
       "category": "equivalent",
-      "reason": "These exact differences rename only a freshly allocated TemporaryDirectory prefix or its internal ephemeral SQLite basename. The resulting unique path is passed consistently to JobRegistry, pending storage and owner-file creation, and the same ExitStack reclaims the whole directory. Persistent caller-supplied registries are outside this branch; no prior installation or other process depends on this random path."
+      "reason": "Only a private fallback TemporaryDirectory prefix or its internal SQLite basename changes. tempfile still supplies exclusive creation, unpredictable uniqueness and private permissions; the same computed path is used by JobRegistry and ExitStack cleanup. No owned caller discovers this fallback by spelling its filename. Runtime passes its persistent JobRegistry explicitly, so persistent state paths and upgrade/recovery behavior do not change."
     },
     {
-      "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_28",
-      "sha256": "8fabcd6a4f913846fdd832d2c38bcd704d99ecc22c483741f13f242e559bcfd4",
+      "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_21",
+      "sha256": "5c2a69b5b0d1dc9e15fe1650a27b184af0b2d2aff05d31cd92e89cc49cb79a30",
       "category": "equivalent",
-      "reason": "These exact differences rename only a freshly allocated TemporaryDirectory prefix or its internal ephemeral SQLite basename. The resulting unique path is passed consistently to JobRegistry, pending storage and owner-file creation, and the same ExitStack reclaims the whole directory. Persistent caller-supplied registries are outside this branch; no prior installation or other process depends on this random path."
+      "reason": "Only a private fallback TemporaryDirectory prefix or its internal SQLite basename changes. tempfile still supplies exclusive creation, unpredictable uniqueness and private permissions; the same computed path is used by JobRegistry and ExitStack cleanup. No owned caller discovers this fallback by spelling its filename. Runtime passes its persistent JobRegistry explicitly, so persistent state paths and upgrade/recovery behavior do not change."
     },
     {
       "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_29",
-      "sha256": "0cc9f41ee1979f480731009af0bfd10722146c8face5722b8b4bc0b02d0329a6",
+      "sha256": "872e923046fe1544c15424ffadaf57166b4e54ccd271f750f08b0dab8e37ec47",
       "category": "equivalent",
-      "reason": "These exact differences rename only a freshly allocated TemporaryDirectory prefix or its internal ephemeral SQLite basename. The resulting unique path is passed consistently to JobRegistry, pending storage and owner-file creation, and the same ExitStack reclaims the whole directory. Persistent caller-supplied registries are outside this branch; no prior installation or other process depends on this random path."
+      "reason": "Only a private fallback TemporaryDirectory prefix or its internal SQLite basename changes. tempfile still supplies exclusive creation, unpredictable uniqueness and private permissions; the same computed path is used by JobRegistry and ExitStack cleanup. No owned caller discovers this fallback by spelling its filename. Runtime passes its persistent JobRegistry explicitly, so persistent state paths and upgrade/recovery behavior do not change."
+    },
+    {
+      "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1__init____mutmut_30",
+      "sha256": "f87aacb236542d20db374e328709d04073a4bb7405ace33c0fd2f8d5ec8fbab9",
+      "category": "equivalent",
+      "reason": "Only a private fallback TemporaryDirectory prefix or its internal SQLite basename changes. tempfile still supplies exclusive creation, unpredictable uniqueness and private permissions; the same computed path is used by JobRegistry and ExitStack cleanup. No owned caller discovers this fallback by spelling its filename. Runtime passes its persistent JobRegistry explicitly, so persistent state paths and upgrade/recovery behavior do not change."
     },
     {
       "mutant": "airprint.server.x\u01c1ThreadedIPPServer\u01c1_admit__mutmut_2",
@@ -3987,6 +4269,12 @@
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
     },
     {
+      "mutant": "airprint.storage.x_private_directory__mutmut_4",
+      "sha256": "3f8659dc66468baa098143a76543faea8682875589bd22cf855dca306e8e24a9",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
       "mutant": "airprint.storage.x_private_directory__mutmut_7",
       "sha256": "65ef4cc12904572624aa0151a85cecd18a2c79400fc628990d345465f90a8683",
       "category": "equivalent",
@@ -3994,51 +4282,45 @@
     },
     {
       "mutant": "airprint.tls.x__generated_identity__mutmut_16",
-      "sha256": "e8306d054355ee2ecd05cbeb254fe6697551ab953765baa32b1595b050fdacb5",
+      "sha256": "df66abf787fb37cb6252c0b2f4f915856982b614953cf8b4c5ac99ce8485baf5",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x__generated_identity__mutmut_17",
-      "sha256": "aa5508f5af11ec9f106625f162f2f8c575c2f7cd30888039f0707bb336cb1e13",
+      "sha256": "82c3291f129ee79f8640bb77e16157efc040b137a49cf307f93749c50714d7d2",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x__generated_identity__mutmut_18",
-      "sha256": "46912dcdf504998a86e0162bd113b5d4b47c7e2c978a902d472aeb9f15a604b4",
+      "sha256": "949b5fdec3c17bd537d5e798c549e5b7b2109052a1626eb22933b4d6a8e4a2e4",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.tls.x__generated_identity__mutmut_43",
-      "sha256": "fb635f016402821245e8d764ae8525220453e5f35ea7cec187e103419f5411b4",
+      "mutant": "airprint.tls.x__generated_identity__mutmut_47",
+      "sha256": "19506333afee264025b663d5d0b7c16738b21ba0e266729802874143852f50cd",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
-      "mutant": "airprint.tls.x__generated_identity__mutmut_44",
-      "sha256": "2b9be5f5399e2362ddca2e002ddcbf48213854388e0d756fe3939440afd4ee26",
+      "mutant": "airprint.tls.x__generated_identity__mutmut_48",
+      "sha256": "59d27db884ed3cd12e74ce8da159ef9d808522044e9d54ced9d641f22502c0f8",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
-    },
-    {
-      "mutant": "airprint.tls.x__identity_names__mutmut_10",
-      "sha256": "aebd1e28b4e62db2b0e146f600dfd8b7defed0c6f737a712475afba87df77764",
-      "category": "equivalent",
-      "reason": "Only the DNS SAN localhost is uppercased. DNS and TLS DNS-name matching are case-insensitive, so the same localhost clients verify successfully; other SANs and the public key are unchanged."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x__identity_names__mutmut_5",
-      "sha256": "2903517a2610eb7bf198965e39a708fb707fa82d52404f0b150023a2cc43fbc4",
+      "sha256": "c7100ad8158ae5c577f5b1aaa4b4b3f3f716dbe2ba749739a6022c7c1d576b6b",
       "category": "equivalent",
-      "reason": "The only changed AST literal selects the same Python text codec. The receiver, error policy, arguments, resulting bytes/text and control flow are unchanged."
+      "reason": "Only Python idna/IDNA or ascii/ASCII codec capitalization changes. These aliases select identical codecs, preserving every DNS SAN byte, IP SAN, existing-certificate comparison and verified TLS identity. No localhost value recasing is included."
     },
     {
       "mutant": "airprint.tls.x__identity_names__mutmut_7",
-      "sha256": "410a7323a26ff163266293b7017e316f74a210a524986380a5a0720b4f6df3a8",
+      "sha256": "12b3d89de9cc7bb7f29cf424e2d9630638eb8bf5895aec724fb94840980fd8db",
       "category": "equivalent",
-      "reason": "The only changed AST literal selects the same Python text codec. The receiver, error policy, arguments, resulting bytes/text and control flow are unchanged."
+      "reason": "Only Python idna/IDNA or ascii/ASCII codec capitalization changes. These aliases select identical codecs, preserving every DNS SAN byte, IP SAN, existing-certificate comparison and verified TLS identity. No localhost value recasing is included."
     },
     {
       "mutant": "airprint.tls.x__private_key__mutmut_7",
@@ -4072,27 +4354,27 @@
     },
     {
       "mutant": "airprint.tls.x_server_context__mutmut_21",
-      "sha256": "885bddc383c0c9274d65a77b214e5027121b7f152dafcd2112316dad003e755d",
+      "sha256": "e01e4762eb6de879351f7ff8c4cf6ec37f65325389f01aa9dfd259f1802b5820",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x_server_context__mutmut_22",
-      "sha256": "4cc5db5c3f23e7addfa36596162ff85d409eda863dcc36125b7445a2c07a342f",
+      "sha256": "5d178f93f086b50e1e18f40c344058054789f32d36a6416d887aab379603540e",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x_server_context__mutmut_28",
-      "sha256": "3264d6af46aa2663e702f5f8d46304d5c957e5069e7d317560333f062fd3ef6d",
+      "sha256": "5fe01eebce80ae8fe1c6d4e14c352be8a7571bc7e978bfb8794a043495472694",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tls.x_server_context__mutmut_29",
-      "sha256": "41f170b36be112094affdddc80100a7900382684e3f5c4a2c6ad9dd79070f26d",
+      "sha256": "cb4e7e58711900488d95e1fbe0f5c83a254cf3ab59486f2854ea227f1f660336",
       "category": "presentation",
-      "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tracking.x__backfill_jobs__mutmut_10",
@@ -4263,6 +4545,12 @@
       "reason": "_create's sole owned caller _reserve always passes open_job explicitly. Changing only _create's unused default cannot change staging, state, active cancellation ownership or the database's closed flag."
     },
     {
+      "mutant": "airprint.tracking.x\u01c1JobRegistry\u01c1_create__mutmut_36",
+      "sha256": "1781db3570f248e8e5f525aaa78793efad3871fb9b76751e49a80a15a62511d1",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
+    },
+    {
       "mutant": "airprint.tracking.x\u01c1JobRegistry\u01c1_delete__mutmut_2",
       "sha256": "c41bc01115b124a2397e2135b1e40c80fdb53a1d9f205f0ef76ce8cd1be14b29",
       "category": "equivalent",
@@ -4309,6 +4597,12 @@
       "sha256": "ed5708da9b1e9b26c61919a1f335f5cc27a17e8572d387638b253dd916a8bbd9",
       "category": "equivalent",
       "reason": "Only SQLite statement/identifier capitalization changes in a parameterized SELECT, UPDATE, DELETE, INSERT or BEGIN. All quoted tokens are byte-identical and there are no aliases. Bound values and schema stay unchanged; SELECT * retains schema column names and scalar projections are consumed positionally, so rows, updates and transaction behavior are identical."
+    },
+    {
+      "mutant": "airprint.tracking.x\u01c1JobRegistry\u01c1_job_metadata__mutmut_9",
+      "sha256": "bc81fb337271cc6cf41fb4879c680e397cbd2d603abcb6bd752344cda1b24e74",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.tracking.x\u01c1JobRegistry\u01c1_listed__mutmut_10",
@@ -4819,6 +5113,12 @@
       "sha256": "873a0b14113a4c8e7581014c0aaf416a826edcd686b445e7ae5e1478d9b75d87",
       "category": "presentation",
       "reason": "Only a diagnostic message literal's capitalization or XX decoration changes. The AST comparison preserves severity, exception/status types, every format conversion, interpolated value, traceback/cause, and control flow; no protocol value changes."
+    },
+    {
+      "mutant": "airprint.validation.x_validate_format__mutmut_17",
+      "sha256": "e424617ad209709e293bec3b3c95c4bf27a09f239a70a73327772f48e01808cc",
+      "category": "presentation",
+      "reason": "Individually inspected: only capitalization or surrounding XX decoration of an existing human-readable diagnostic changes. Every word, format conversion, interpolated value, severity, exception/status type, error cause and control flow remains intact. No protocol keyword, diagnostic context or validation is removed or changed."
     },
     {
       "mutant": "airprint.validation.x_validate_format__mutmut_19",
